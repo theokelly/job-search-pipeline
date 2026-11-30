@@ -12,6 +12,18 @@ from ._common import (
 )
 
 
+def _naive_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    """Normalize a DB datetime to naive UTC.
+
+    The codebase convention is naive UTC (see db._utcnow), but legacy
+    rows can carry offset-aware values, and comparing the two raises
+    TypeError. Convert on read so housekeeping never crashes on them.
+    """
+    if dt is not None and dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
 class _RateLimiter:
     """Thread-safe minimum-interval throttle shared across worker threads.
 
@@ -82,11 +94,12 @@ def run_prune_closed(
         candidates = [
             j for j in active
             if is_linkedin_url(j.url)
-            and j.last_seen < fresh_cutoff
-            and (j.last_checked is None or j.last_checked < recheck_cutoff)
+            and _naive_utc(j.last_seen) < fresh_cutoff
+            and (_naive_utc(j.last_checked) is None
+                 or _naive_utc(j.last_checked) < recheck_cutoff)
         ]
         # Oldest / never-checked first so a --limit run makes the most useful progress.
-        candidates.sort(key=lambda j: j.last_checked or datetime.min)
+        candidates.sort(key=lambda j: _naive_utc(j.last_checked) or datetime.min)
         total_li = sum(1 for j in active if is_linkedin_url(j.url))
         if limit:
             candidates = candidates[:limit]
