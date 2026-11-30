@@ -124,7 +124,7 @@ flowchart TD
     OP -.->|edits| APP
     APP -->|submitted manually| EMP
 
-    subgraph VM["muse-vm — always-on VM · Docker dev service"]
+    subgraph VM["Host machine · Docker dev service"]
         direction TB
         UI["Streamlit operator console<br/><i>Jobs · Add Job · Stats</i>"]
         CLI["job-agent CLI<br/><i>run · discover · sweep · prune-closed · score · generate · ingest<br/>batch-fetch · status · doctor · init-user · drive-auth<br/>sync-profile · tailor-resume · refresh-recs</i>"]
@@ -240,11 +240,12 @@ so the pipeline's judgment is entirely configurable without code changes.
 recommendations*; a person reviews them in the Streamlit UI, tracks application status, and can
 override any automated decision (e.g. re-score a job the prescreen rejected).
 
-**Blast-radius limit.** Everything runs inside one Docker container on the VM: the CLI, the
-UI, and the Claude Code sessions that build and maintain the project. The container is a
-deliberate safety boundary. An AI coding agent can be unleashed inside it (install packages,
-run the test suite, rewrite files) with no path to the rest of the computer, where personal
-files live.
+**Blast-radius limit.** Everything runs inside one Docker container: the CLI, the UI, and
+the Claude Code sessions that build and maintain the project. The container is a deliberate
+safety boundary. An AI coding agent can be unleashed inside it (install packages, run the
+test suite, rewrite files) with no path to the rest of the machine, where personal files
+live. Any machine that runs Docker works; the author's instance runs the container on an
+always-on VM, but the container is the boundary, not the VM.
 
 ---
 

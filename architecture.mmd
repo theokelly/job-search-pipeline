@@ -12,7 +12,7 @@ flowchart TD
     OP -.->|edits| APP
     APP -->|submitted manually| EMP
 
-    subgraph VM["muse-vm — always-on VM · Docker dev service"]
+    subgraph VM["Host machine · Docker dev service"]
         direction TB
         UI["Streamlit operator console<br/><i>Jobs · Add Job · Stats</i>"]
         CLI["job-agent CLI<br/><i>run · discover · sweep · prune-closed · score · generate · ingest<br/>batch-fetch · status · doctor · init-user · drive-auth<br/>sync-profile · tailor-resume · refresh-recs</i>"]
