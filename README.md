@@ -1,6 +1,6 @@
 # Job Search Pipeline
 
-Agentic pipeline for job discovery, fit scoring, and application-material generation. The job search is a funnel — finding postings, reading them, scoring fit, drafting letters — and most of it is toil. This automates the toil. The judgment stays human: nothing submits an application.
+Agentic pipeline for job discovery, fit scoring, and application-material generation. The job search is a funnel (finding postings, reading them, scoring fit, drafting letters), and most of it is toil. This automates the toil. The judgment stays human: nothing submits an application.
 
 The pipeline is a cost-descending funnel: each stage is more expensive per job than the last, so each stage passes as few jobs as possible to the next.
 
@@ -59,17 +59,17 @@ Rendered diagrams of the whole system are in [OVERVIEW.md](OVERVIEW.md): the [fu
 
 ## How it works
 
-**Discover.** Pulls postings from LinkedIn, Greenhouse / Lever / Ashby / Workday ATS APIs, Gmail job alerts, and manual adds. A weekly fan-out sweep also walks the configured companies' ATS boards directly, which catches postings the alert channels miss. Postings are deduplicated as they are saved, so re-running discovery never creates copies.
+**Discover.** Pulls postings from LinkedIn, Gmail job alerts, manual adds, and the applicant tracking systems (ATS) companies post jobs on: Greenhouse, Lever, Ashby, Workday. A weekly fan-out sweep also walks the configured companies' ATS boards directly, which catches postings the alert channels miss. Postings are deduplicated as they are saved, so re-running discovery never creates copies.
 
-**Pre-filter.** Deterministic rules from your profile drop obvious non-fits before any LLM call is spent: dealbreaker keywords, wrong role types, locations outside your target geography. The cut is free and instant, and it is the highest-volume cut in the funnel.
+**Pre-filter.** Deterministic rules from your profile drop obvious non-fits before any large language model (LLM) call is spent: dealbreaker keywords, wrong role types, locations outside your target geography. The cut is free and instant, and it is the highest-volume cut in the funnel.
 
 **Cluster.** The same role posted in ten cities arrives as ten postings but is one opportunity. Postings that share a company + title key collapse into one canonical job; everything downstream happens once, for the canonical, and the result is replicated to the sibling postings for free.
 
 **Prescreen.** Haiku does a cheap binary fit check on everything that survives the filters. The decision and its reason are stored per job, and a rejection is not final: you can override it in the UI, and the override sticks.
 
-**Score.** Sonnet scores fit structurally — skill fit and preference alignment as separate subscores, plus gaps, positioning notes, and a recommended resume version — into tiers: Strong Fit, Worth Reviewing, Long Shot, Skip. Runs through the Batches API at a 50% discount. The scoring prompts are calibrated against a golden-case eval set, so a prompt change that moves scores shows up as an eval diff first.
+**Score.** Sonnet scores fit structurally: skill fit and preference alignment as separate subscores, plus gaps, positioning notes, and a recommended resume version. The output is a tier: Strong Fit, Worth Reviewing, Long Shot, Skip. Runs through the Batches API at a 50% discount. The scoring prompts are calibrated against a golden-case eval set, so a prompt change that moves scores shows up as an eval diff first.
 
-**Generate.** On demand, per job: cover letter (Opus), resume recommendations, application-form answers, and a grounding check that verifies every claim in the letter against your materials. Generation is on-demand because the Opus calls are the expensive part — no point drafting letters for jobs you'll never touch. Two gates guard the drafts: a claim check flags numbers or claims in the resume edits that your materials don't support, and anything the grounding check can't verify comes back marked REVIEW rather than passing silently.
+**Generate.** On demand, per job: cover letter (Opus), resume recommendations, application-form answers, and a grounding check that verifies every claim in the letter against your materials. Generation is on-demand because the Opus calls are the expensive part. No point drafting letters for jobs you'll never touch. Two gates guard the drafts: a claim check flags numbers or claims in the resume edits that your materials don't support, and anything the grounding check can't verify comes back marked REVIEW rather than passing silently.
 
 **Review.** Everything lands in the Streamlit UI: browse by tier, read the score rationale and the drafts, mark jobs applied, interviewing, or rejected, and trigger scoring, generation, tailoring, or the cover-letter Doc per job. The pipeline stops at drafts; submitting is always a human action.
 
@@ -79,7 +79,7 @@ Every generated application lands in `outputs/<user>/{date}_{company}_{role}/`:
 
 | File | Contents |
 |---|---|
-| `job.md` | Source, URL, scores, JD preview — the quick-glance summary |
+| `job.md` | Source, URL, scores, and a job description preview; the quick-glance summary |
 | `cover_letter.md` | Draft letter; edit, then paste |
 | `resume_recommendation.md` | Which resume version to use + surgical text edits |
 | `answers.md` | Pre-drafted application-form answers; `TODO` where the profile can't answer |
@@ -88,7 +88,7 @@ Every generated application lands in `outputs/<user>/{date}_{company}_{role}/`:
 
 ## Resume tailoring
 
-`job-agent tailor-resume` applies a `resume_recommendation.md` to a copy of your base resume PPTX — text swaps and in-section bullet reorders, formatting preserved — and flags anything that might have overflowed its text frame (exit code 2). It removes the mechanical toil, not the review pass.
+`job-agent tailor-resume` applies a `resume_recommendation.md` to a copy of your base resume PPTX (text swaps and in-section bullet reorders, formatting preserved) and flags anything that might have overflowed its text frame (exit code 2). It removes the mechanical toil. The review pass stays human.
 
 Two layers, kept in sync: the `.md` files under `profile/resume_versions/` are the text layer the LLM reads (with character budgets so suggestions stay layout-safe); the PPTX is the layout layer. `job-agent doctor` verifies the two match.
 
@@ -114,9 +114,9 @@ job-agent tailor-resume outputs/<user>/<date>_<company>_<role>
 job-agent doctor                            # health check: profile, env, file sync
 ```
 
-Bulk generate skips jobs you've already marked applied / rejected / not pursuing — pass `--force-all-status` to include them.
+Bulk generate skips jobs you've already marked applied / rejected / not pursuing. Pass `--force-all-status` to include them.
 
-Prefer a UI? `bash run_ui.sh` starts Streamlit at http://localhost:8501 — review scores, generate materials per job, and tailor resumes from the browser.
+Prefer a UI? `bash run_ui.sh` starts Streamlit at http://localhost:8501: review scores, generate materials per job, and tailor resumes from the browser.
 
 ## Commands
 
@@ -140,13 +140,13 @@ Prefer a UI? `bash run_ui.sh` starts Streamlit at http://localhost:8501 — revi
 
 ## Operations
 
-The author's own production deployment (one instance's setup, not a requirement) runs on an always-on VM: the Docker `dev` service hosts both the scheduled CLI runs and the Streamlit UI (port 8501). A cron wrapper runs the pipeline at 07:30 Mon–Fri (Europe/Amsterdam) — Monday is the full run (`run --email --fanout`), Tue–Fri are email-only (`run --email`) — with logs kept per day. Nothing auto-submits applications; generation and submission stay human-triggered.
+The author's own production deployment (one instance's setup, not a requirement) runs on an always-on VM: the Docker `dev` service hosts both the scheduled CLI runs and the Streamlit UI (port 8501). A cron wrapper runs the pipeline at 07:30 Mon–Fri (Europe/Amsterdam): Monday is the full run (`run --email --fanout`), Tue–Fri are email-only (`run --email`). Logs are kept per day. Nothing auto-submits applications; generation and submission stay human-triggered.
 
 Ad-hoc additions go through the same gate as discovered jobs: `job-agent ingest <url> [<url> …]` fetches and stores postings, and `--score` also prescreens and scores them. `job-agent prune-closed` (also part of `run`) marks postings that have closed or expired so they leave the active pool.
 
 ## The profile
 
-Everything personal lives in gitignored `profile/`: resume versions, STAR stories, cover-letter principles, target roles and geography, scoring preferences, and vetted application answers. `profile_template/example.yaml` documents the full schema — copy it and fill in your own. (It was generated from a real profile by `scripts/build_profile_template.py`, which redacts identity, secrets, and personal answers; re-run it after changing your profile.)
+Everything personal lives in gitignored `profile/`: resume versions, STAR stories (structured accomplishment examples: situation, task, action, result), cover-letter principles, target roles and geography, scoring preferences, and vetted application answers. `profile_template/example.yaml` documents the full schema. Copy it and fill in your own. (It was generated from a real profile by `scripts/build_profile_template.py`, which redacts identity, secrets, and personal answers; re-run it after changing your profile.)
 
 ## Cost
 
@@ -165,7 +165,7 @@ Materials generate for Strong Fit only by default; Worth Reviewing letters are p
 ## Design notes
 
 - **Human in the loop.** The pipeline drafts; you review, edit, and submit. End-to-end automation is deliberately off the table.
-- **Batches API for scoring.** 50% cheaper than synchronous calls. Prompt-cache hits inside a batch are best-effort (concurrent requests usually miss), so the discount — not caching — is the real saving.
+- **Batches API for scoring.** 50% cheaper than synchronous calls. Prompt-cache hits inside a batch are best-effort (concurrent requests usually miss), so the discount, not caching, is the real saving.
 - **Drive as source of truth (optional).** STAR stories and brag sheet can sync from Google Docs; generation entry points sync first (an explicit step with a 15-minute staleness guard) and never break when Drive is unreachable.
 - **Contained blast radius.** Everything runs in one Docker container, including the Claude Code sessions that build and maintain the project. The boundary is deliberate: an AI coding agent can be unleashed inside the container (install packages, run the test suite, rewrite files) with no path to the rest of the computer.
 
@@ -173,8 +173,8 @@ The full design-principles list is in [OVERVIEW.md](OVERVIEW.md#key-ideas-that-m
 
 ## Eval harness
 
-A golden-case harness guards scoring quality: `evals/run_evals.py` replays 13 curated postings (JD text, expected prescreen decision, expected tier and subscores) through the live prescreen and scoring prompts. Prescreen must match exactly; scoring is banded (±15 per subscore) and misses are warnings. Results are committed to `evals/results/` — the series is the variance record. The case set lives in `evals/golden_cases.json` (gitignored; build it with `scripts/build_golden_cases.py`).
+A golden-case harness guards scoring quality: `evals/run_evals.py` replays 13 curated postings (job description text, expected prescreen decision, expected tier and subscores) through the live prescreen and scoring prompts. Prescreen must match exactly; scoring is banded (±15 per subscore) and misses are warnings. Results are committed to `evals/results/`; the series is the variance record. The case set lives in `evals/golden_cases.json` (gitignored; build it with `scripts/build_golden_cases.py`).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

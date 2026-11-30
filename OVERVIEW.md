@@ -1,6 +1,6 @@
-# Job Search Pipeline — Quick Reference
+# Job Search Pipeline: Quick Reference
 
-*A conceptual overview for someone new to the project. This explains **what it does and how it works**, not how to operate it — see `README.md` for commands and setup.*
+*A conceptual overview for someone new to the project: what it does and how it works. For commands and setup, see `README.md`.*
 
 ---
 
@@ -8,11 +8,11 @@
 
 This is an agentic pipeline that automates the top of a job-search funnel. It continuously
 **discovers** job postings from multiple sources, **filters and scores** them against one
-person's profile using LLMs, and for the best matches **generates tailored application
+person's profile using large language models (LLMs), and for the best matches **generates tailored application
 materials** (a cover letter and a resume-tweak recommendation). A human then reviews the
 results in a web UI, tracks which jobs they've applied to, and can trigger scoring or
 generation on demand. The design goal is to spend expensive LLM calls only where they add
-value — cheap filters weed out obvious non-matches first, and near-duplicate postings are
+value: cheap filters weed out obvious non-matches first, and near-duplicate postings are
 collapsed so each real opportunity is evaluated once.
 
 ---
@@ -25,7 +25,7 @@ The README shows the same funnel as a text visual; the diagram under
 "Rendered flow" below is the detailed version.
 
 Once a stage's result is computed for the canonical job in a cluster, it is **replicated**
-onto all the sibling postings for free — so the UI and queries treat each city's posting as
+onto all the sibling postings for free, so the UI and queries treat each city's posting as
 scored, but the LLM only paid once.
 
 ### Rendered flow
@@ -102,7 +102,7 @@ Node colours track cost, from free (green) → Haiku (yellow) → Sonnet (orange
 
 ## System architecture
 
-The funnel above is the *processing* view — what happens to one posting. This is the
+The funnel above is the *processing* view, what happens to one posting. This is the
 *system* view: two peer entry points (the Streamlit console and the CLI) over one
 shared Python package, the profile acting as a control plane, and external systems
 at the edges. There is no API service between the UI and the pipeline: both entry
@@ -218,8 +218,8 @@ flowchart TD
 
 **Clustering (dedupe by opportunity, not by posting).** The same role is often posted across
 4–6 cities with distinct IDs. A `cluster_key` derived from *company + title* (deliberately
-ignoring location) groups them. The pipeline picks one "canonical" posting per cluster —
-preferring the best-located variant — scores/generates for it once, and copies the outcome to
+ignoring location) groups them. The pipeline picks one "canonical" posting per cluster,
+preferring the best-located variant, scores/generates for it once, and copies the outcome to
 its siblings. This is the single biggest cost saver.
 
 **Cheapest-model-first gating.** Rules → Haiku → Sonnet → Opus. Each layer removes work from
@@ -227,11 +227,11 @@ the more expensive layer above it. Opus (materials generation) only ever sees a 
 pre-vetted slice of the original pool.
 
 **Batch API by default.** Prescreening and scoring submit their LLM calls through Anthropic's
-Batches API, which is ~50% cheaper than synchronous calls (at the cost of latency — results
+Batches API, which is ~50% cheaper than synchronous calls (at the cost of latency, results
 may take minutes). Synchronous fallback exists for the UI's on-demand "score/generate now"
 buttons and when a batch errors or times out.
 
-**Profile-driven.** One person's preferences live in `profile/` — a YAML of target companies,
+**Profile-driven.** One person's preferences live in `profile/`, a YAML of target companies,
 dealbreakers, geography, and scoring rubric, plus supporting docs (resume versions, narrative
 guidance, voice examples, accomplishments). The prompts template themselves from this profile,
 so the pipeline's judgment is entirely configurable without code changes.
@@ -255,7 +255,7 @@ A single SQLite database is the shared state between the CLI pipeline and the UI
 | Table | Represents |
 |---|---|
 | **User** | The profile owner (this build is single-user, but keyed for multi-user). |
-| **Job** | One posting: source, company, title, location, URL, JD text, `status` (active / expired / closed / out_of_scope — a deliberate user-side hide). |
+| **Job** | One posting: source, company, title, location, URL, job description text, `status` (active / expired / closed / out_of_scope, a deliberate user-side hide). |
 | **Score** | An LLM scoring result for a job: tier, sub-scores, gaps, positioning, rationale. |
 | **Application** | A generated application: points at the folder of materials on disk. |
 | **UserJobMeta** | Per-job/user state: prescreen decision and application tracking status (applied / interviewing / offer / rejected / not_pursuing). |
@@ -326,13 +326,13 @@ points re-exported from `src/job_agent/pipeline.py` (implementations in
 `src/job_agent/stages/`); the UI additionally uses the package's read models,
 write actions, and builder modules directly:
 
-- **CLI (`job-agent`)** — the batch path: `job-agent run` does sweep → discover →
+- **CLI (`job-agent`)**: the batch path. `job-agent run` does sweep → discover →
   prune closed → score. Generation is separate (`job-agent generate`, or per-job from
   the UI). Plus `ingest` (add jobs by URL through the standard gate) and utilities:
   `status`, `doctor`, `sync-profile`, `tailor-resume`, `batch-fetch`, `refresh-recs`,
-  `init-user`, `drive-auth`. The stages also exist as standalone commands —
-  `discover`, `sweep`, `prune-closed`, `score` — for partial runs and recovery.
-- **Streamlit UI** — the operator console: browse and filter jobs, add a job by URL,
+  `init-user`, `drive-auth`. The stages also exist as standalone commands:
+  `discover`, `sweep`, `prune-closed`, `score`, for partial runs and recovery.
+- **Streamlit UI**: the operator console: browse and filter jobs, add a job by URL,
   read scores and drafts, trigger single-job score/generate/tailor/cover-letter-Doc
   synchronously, track outcomes, and view pipeline stats. It reaches the shared code
   four ways: the pipeline's single-job functions (`score_one`, `generate_one`),
@@ -342,7 +342,7 @@ write actions, and builder modules directly:
 
 ### One scheduled run
 
-What `job-agent run` actually does, in order — including the batch lifecycle
+What `job-agent run` does, in order, including the batch lifecycle
 the funnel diagram leaves out:
 
 ```mermaid
@@ -378,8 +378,8 @@ sequenceDiagram
 
 Postings don't stay open forever, so two maintenance passes keep the pool honest:
 
-- **Sweep** — flips jobs not re-seen within N days to `expired`.
-- **Prune closed** — checks active LinkedIn postings for a "no longer accepting applications"
+- **Sweep**: flips jobs not re-seen within N days to `expired`.
+- **Prune closed**: checks active LinkedIn postings for a "no longer accepting applications"
   notice and flips those to `closed`.
 
 Only `active` jobs flow through scoring, generation, and the UI.
@@ -390,7 +390,7 @@ Only `active` jobs flow through scoring, generation, and the UI.
 
 | Path | What lives there |
 |---|---|
-| `src/job_agent/pipeline.py` | Re-export shim over `stages/` — the shared stage entry points. |
+| `src/job_agent/pipeline.py` | Re-export shim over `stages/`, the shared stage entry points. |
 | `src/job_agent/stages/` | Stage implementations: discover, ingest, housekeeping, score (split into prescreen filter, planning, and batch modules), generate, single-job. |
 | `src/job_agent/discovery/` | One module per source (LinkedIn, Greenhouse, Lever, Ashby, Workday, email alerts, fanout sweep, single-URL fetch, manual). |
 | `src/job_agent/filter.py` | The free rule-based pre-filter. |
@@ -399,7 +399,7 @@ Only `active` jobs flow through scoring, generation, and the UI.
 | `src/job_agent/generation/` | Cover letter, resume recommendation, application answers, and the claim/grounding checks on them. |
 | `src/job_agent/batches.py` | Anthropic Batches API submit/poll/collect helpers. |
 | `src/job_agent/db.py` | SQLModel schema + session helpers. |
-| `src/job_agent/queries.py` | The UI's read models (job list, job detail, stats) — pure DB queries, unit-tested; the app renders and caches them. |
+| `src/job_agent/queries.py` | Pure DB queries behind the UI's read models (job list, job detail, stats), unit-tested; the app renders and caches them. |
 | `src/job_agent/mutations.py` | The UI's write actions: application-status tracking (applied cluster-wide, so siblings stay consistent) and manual job saves. |
 | `src/job_agent/tailor.py` + `layout_check.py` | Resume tailoring: applies recommendation edits to a copy of the base PPTX; the layout check estimates wrapped line counts with real glyph metrics and flags edits that would overflow their text frame. |
 | `src/job_agent/cover_letter_doc.py` | Builds the styled Google Doc of a cover letter in the monthly Drive folder. |
