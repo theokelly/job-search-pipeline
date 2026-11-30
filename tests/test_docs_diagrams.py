@@ -1,10 +1,12 @@
 """Guard against diagram drift between the .mmd sources and the copies
 embedded in the docs.
 
-OVERVIEW.md embeds all five diagrams (funnel, system architecture,
-components, data model, scheduled-run sequence); README.md embeds the
-funnel and the system architecture. If you edit a diagram, edit the .mmd
-source and re-embed the copies — this test fails otherwise.
+OVERVIEW.md is the single home of the rendered diagrams: it embeds all
+five (funnel, system architecture, components, data model, scheduled-run
+sequence). The README links to them instead of embedding copies — the
+second test keeps it that way, so the duplication cannot creep back.
+If you edit a diagram, edit the .mmd source and re-embed the OVERVIEW
+copy — this test fails otherwise.
 """
 
 import re
@@ -19,10 +21,6 @@ OVERVIEW_BLOCKS = [
     ("components.mmd", 2),
     ("data-model.mmd", 3),
     ("sequence.mmd", 4),
-]
-README_BLOCKS = [
-    ("flow.mmd", 0),
-    ("architecture.mmd", 1),
 ]
 
 
@@ -48,5 +46,9 @@ def test_overview_diagrams_match_sources():
     _check("OVERVIEW.md", OVERVIEW_BLOCKS)
 
 
-def test_readme_diagrams_match_sources():
-    _check("README.md", README_BLOCKS)
+def test_readme_embeds_no_diagrams():
+    blocks = _mermaid_blocks("README.md")
+    assert blocks == [], (
+        "README.md embeds a Mermaid diagram; rendered diagrams live in "
+        "OVERVIEW.md only — link to them instead"
+    )
