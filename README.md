@@ -167,6 +167,7 @@ Materials generate for Strong Fit only by default; Worth Reviewing letters are p
 - **Human in the loop.** The pipeline drafts; you review, edit, and submit. End-to-end automation is deliberately off the table.
 - **Batches API for scoring.** 50% cheaper than synchronous calls. Prompt-cache hits inside a batch are best-effort (concurrent requests usually miss), so the discount — not caching — is the real saving.
 - **Drive as source of truth (optional).** STAR stories and brag sheet can sync from Google Docs; generation entry points sync first (an explicit step with a 15-minute staleness guard) and never break when Drive is unreachable.
+- **Contained blast radius.** Everything runs in one Docker container, including the Claude Code sessions that build and maintain the project. The boundary is deliberate: an AI coding agent can be unleashed inside the container (install packages, run the test suite, rewrite files) with no path to the rest of the computer.
 
 The full design-principles list is in [OVERVIEW.md](OVERVIEW.md#key-ideas-that-make-it-work), which also has the architecture quick reference.
 

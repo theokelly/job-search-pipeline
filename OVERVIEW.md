@@ -240,6 +240,12 @@ so the pipeline's judgment is entirely configurable without code changes.
 recommendations*; a person reviews them in the Streamlit UI, tracks application status, and can
 override any automated decision (e.g. re-score a job the prescreen rejected).
 
+**Blast-radius limit.** Everything runs inside one Docker container on the VM: the CLI, the
+UI, and the Claude Code sessions that build and maintain the project. The container is a
+deliberate safety boundary. An AI coding agent can be unleashed inside it (install packages,
+run the test suite, rewrite files) with no path to the rest of the computer, where personal
+files live.
+
 ---
 
 ## Data model (SQLite)
