@@ -27,6 +27,7 @@ def run_score(
     profile_path: str = PROFILE_PATH_DEFAULT,
     echo: Callable[[str], None] = _default_echo,
     rescore_tiers: Optional[list[str]] = None,
+    only_job_ids: Optional[set[str]] = None,
 ) -> list:
     """Score all unscored active jobs for the given user.
 
@@ -37,6 +38,9 @@ def run_score(
         in one of these tiers (e.g. ["Strong Fit", "Worth Reviewing"]).
     use_batch: None = use the profile yaml's `batches.enabled_by_default`.
         True = batch (50% discount, may wait up to 10 min). False = sync.
+    only_job_ids: when set, restrict candidates to these job ids (the
+        ingest handoff uses this so --score touches only the postings
+        just handed over, not the whole unscored backlog).
 
     Returns list of (job, score) tuples.
     """
@@ -77,6 +81,9 @@ def run_score(
                  + (f" (latest tier in {rescore_tiers})" if rescore_tiers else ""))
         else:
             candidates = [j for j in jobs if j.id not in scored_ids]
+        if only_job_ids is not None:
+            candidates = [j for j in candidates if j.id in only_job_ids]
+            echo(f"  [score] scoped to {len(candidates)} job(s) by only_job_ids")
         if limit:
             candidates = candidates[:limit]
 

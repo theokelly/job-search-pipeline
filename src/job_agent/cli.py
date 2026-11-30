@@ -213,7 +213,7 @@ def run(
 def ingest(
     urls: list[str] = typer.Argument(..., help="Posting URL(s) to fetch into the DB"),
     user: str = typer.Option("theo", "--user"),
-    score: bool = typer.Option(False, "--score", help="Run the score stage afterwards (scores all unscored active jobs — normally just these)"),
+    score: bool = typer.Option(False, "--score", help="Score the ingested postings afterwards (only those postings, not the whole unscored backlog)"),
 ):
     """Ingest individual posting URLs (scan handoffs, one-off finds)."""
     _bootstrap()

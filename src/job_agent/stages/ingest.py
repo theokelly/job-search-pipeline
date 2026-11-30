@@ -29,8 +29,9 @@ def run_ingest(
 
     Outcomes: INGESTED (new row), ALREADY_PRESENT (URL already in the
     DB — left untouched), FETCH_FAILED (posting closed or extraction
-    failed). With score_after, the score stage runs afterwards over
-    all unscored active jobs (in practice, the ones just ingested).
+    failed). With score_after, the score stage runs afterwards scoped
+    to exactly the jobs this call ingested or found already present —
+    never the wider unscored backlog.
     """
     init_db()
     results: list[tuple[str, str, Optional[Job]]] = []
@@ -50,7 +51,9 @@ def run_ingest(
             results.append((url, INGESTED, job))
             echo(f"  + {job.company} — {job.title}")
         session.commit()
-    if score_after and any(outcome == INGESTED for _, outcome, _ in results):
-        from .score import run_score
-        run_score(user_slug=user_slug, echo=echo)
+    if score_after:
+        score_ids = {job.id for _, _, job in results if job is not None}
+        if score_ids:
+            from .score import run_score
+            run_score(user_slug=user_slug, echo=echo, only_job_ids=score_ids)
     return results

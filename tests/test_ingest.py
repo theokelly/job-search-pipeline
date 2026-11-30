@@ -77,3 +77,41 @@ def test_ingest_mixed_batch(engine, monkeypatch):
     assert [o for _, o, _ in results] == [
         ingest.ALREADY_PRESENT, ingest.INGESTED, ingest.FETCH_FAILED]
     assert len(_rows(engine)) == 2
+
+
+def test_ingest_score_after_scoped_to_handed_over_jobs(engine, monkeypatch):
+    """--score must score only the jobs this call handed over — new and
+    already-present alike — never the wider unscored backlog."""
+    known = "https://example.com/jobs/known"
+    fresh = "https://example.com/jobs/fresh"
+    with Session(engine) as s:
+        s.add(_job(known))
+        s.add(_job("https://example.com/jobs/backlog", title="Backlog Role"))
+        s.commit()
+    monkeypatch.setattr(ingest, "fetch_job_from_url",
+                        lambda u: _job(u, title="Platform Lead"))
+    calls = []
+    import job_agent.stages.score as score_stage
+    monkeypatch.setattr(score_stage, "run_score",
+                        lambda **kw: calls.append(kw) or [])
+    results = ingest.run_ingest([known, fresh], score_after=True,
+                                echo=lambda _: None)
+    assert [o for _, o, _ in results] == [
+        ingest.ALREADY_PRESENT, ingest.INGESTED]
+    assert len(calls) == 1
+    handed = {job.id for _, _, job in results}
+    assert calls[0]["only_job_ids"] == handed
+    backlog_id = job_id("TestCo", "Backlog Role", "Amsterdam")
+    assert backlog_id not in calls[0]["only_job_ids"]
+
+
+def test_ingest_score_after_skipped_when_nothing_landed(engine, monkeypatch):
+    monkeypatch.setattr(ingest, "fetch_job_from_url", lambda u: None)
+    calls = []
+    import job_agent.stages.score as score_stage
+    monkeypatch.setattr(score_stage, "run_score",
+                        lambda **kw: calls.append(kw) or [])
+    results = ingest.run_ingest(["https://example.com/jobs/gone"],
+                                score_after=True, echo=lambda _: None)
+    assert [o for _, o, _ in results] == [ingest.FETCH_FAILED]
+    assert calls == []
