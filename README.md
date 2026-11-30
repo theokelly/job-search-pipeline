@@ -43,10 +43,10 @@ The pipeline is a cost-descending funnel: each stage is more expensive per job t
  └────────┬─────────────────────┘   Tiers: Strong Fit / Worth
           │  scored jobs            Reviewing / Long Shot / Skip.
           ▼
- ┌──────────────────────────────┐   Opus (most expensive). Runs
- │ 5. GENERATE                  │   only for Strong Fit by default.
- │    (Opus)                    │   Produces cover letter +
- └────────┬─────────────────────┘   resume recommendation.
+ ┌──────────────────────────────┐   Opus (most expensive). On demand only,
+ │ 5. GENERATE                  │   never in the scheduled run. Strong Fit
+ │    (Opus)                    │   by default. Produces cover letter,
+ └────────┬─────────────────────┘   resume rec, answers, grounding check.
           │  application materials
           ▼
  ┌──────────────────────────────┐   Human reviews, edits, applies,
