@@ -25,7 +25,7 @@ flowchart TD
     CL["2 · Cluster<br/><i>company + title key</i>"]
     PS["3 · Prescreen<br/><i>Haiku · cheap gate</i>"]
     SC["4 · Score<br/><i>Sonnet · assign tier</i>"]
-    GEN["5 · Generate<br/><i>Opus · on demand</i>"]
+    GEN["5 · Generate<br/><i>Opus · on demand — not part of run</i>"]
     UI["6 · Review &amp; apply<br/><i>Streamlit · operator console</i>"]
 
     F -->|kept| CL
@@ -35,7 +35,7 @@ flowchart TD
     PS -.->|rejected| X2((skipped))
     SC -->|Strong Fit| GEN
     SC -.->|Worth Reviewing /<br/>Long Shot / Skip| DB[(SQLite DB)]
-    GEN -->|cover letter +<br/>resume rec| UI
+    GEN -->|cover letter + resume rec<br/>+ answers + grounding check| UI
 
     CL -. "results replicate<br/>to sibling postings" .-> SIB[/sibling jobs/]
 

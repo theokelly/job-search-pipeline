@@ -17,7 +17,7 @@ flowchart TD
         UI["Streamlit operator console<br/><i>Jobs · Add Job · Stats</i>"]
         CLI["job-agent CLI<br/><i>run · discover · sweep · prune-closed · score · generate · ingest<br/>batch-fetch · status · doctor · init-user · drive-auth<br/>sync-profile · tailor-resume · refresh-recs</i>"]
         CRON["cron<br/><i>Mon 07:30 full run · Tue–Fri 07:30 email-only</i>"]
-        PIPE["Pipeline package<br/><i>discovery · scoring · generation · builders</i>"]
+        PIPE["Pipeline package<br/><i>discovery · scoring · generation · tailor<br/>queries · mutations · drive sync</i>"]
         DB[("SQLite DB<br/>jobs · scores · applications")]
         OUT["Application packet<br/><i>drafts in outputs/</i>"]
         CRON -->|scheduled| CLI
