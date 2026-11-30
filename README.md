@@ -2,6 +2,59 @@
 
 Agentic pipeline for job discovery, fit scoring, and application-material generation. The job search is a funnel — finding postings, reading them, scoring fit, drafting letters — and most of it is toil. This automates the toil. The judgment stays human: nothing submits an application.
 
+The pipeline is a cost-descending funnel: each stage is more expensive per job than the last, so each stage passes as few jobs as possible to the next.
+
+```
+   SOURCES                     A stage's job is to
+ ┌──────────────────┐          shrink the pool cheaply
+ │ LinkedIn search  │          before the pool hits a
+ │ Greenhouse ATS   │          more expensive stage.
+ │ Lever ATS        │
+ │ Ashby ATS        │
+ │ Workday ATS      │
+ │ Fanout sweep     │
+ │ Gmail job alerts │
+ │ Manual entry     │
+ │ URL ingest       │
+ └────────┬─────────┘
+          │  raw postings
+          ▼
+ ┌──────────────────────────────┐   Rule-based, FREE.
+ │ 1. PRE-FILTER                │   Drops on dealbreaker keywords,
+ │    (rules, no LLM)           │   wrong role type, or location
+ └────────┬─────────────────────┘   outside target geography.
+          │  kept postings → saved to DB
+          ▼
+ ┌──────────────────────────────┐   Collapses near-duplicate postings
+ │ 2. CLUSTER                   │   (same role broadcast across many
+ │    (company + title key)     │   cities) into ONE canonical job.
+ └────────┬─────────────────────┘   Siblings inherit results later.
+          │  one canonical per cluster
+          ▼
+ ┌──────────────────────────────┐   Haiku (cheapest LLM). A fast
+ │ 3. PRESCREEN                 │   yes/no gate. Rejects obvious
+ │    (Haiku)                   │   non-fits before real scoring.
+ └────────┬─────────────────────┘
+          │  approved jobs
+          ▼
+ ┌──────────────────────────────┐   Sonnet. Assigns a fit TIER +
+ │ 4. SCORE                     │   skill/preference scores, gaps,
+ │    (Sonnet)                  │   positioning notes, rationale.
+ └────────┬─────────────────────┘   Tiers: Strong Fit / Worth
+          │  scored jobs            Reviewing / Long Shot / Skip.
+          ▼
+ ┌──────────────────────────────┐   Opus (most expensive). Runs
+ │ 5. GENERATE                  │   only for Strong Fit by default.
+ │    (Opus)                    │   Produces cover letter +
+ └────────┬─────────────────────┘   resume recommendation.
+          │  application materials
+          ▼
+ ┌──────────────────────────────┐   Human reviews, edits, applies,
+ │ 6. REVIEW (Streamlit UI)     │   and tracks outcome. Can override
+ │    (human in the loop)       │   filters / score / generate on demand.
+ └──────────────────────────────┘
+```
+
 ## How it works
 
 **Discover.** Pulls postings from LinkedIn, Greenhouse / Lever / Ashby / Workday ATS APIs, Gmail job alerts, and manual adds. Deterministic rule pre-filters drop obvious non-fits before any LLM call is spent.
@@ -12,129 +65,7 @@ Agentic pipeline for job discovery, fit scoring, and application-material genera
 
 **Generate.** On demand, per job: cover letter (Opus), resume recommendations, application-form answers, and a grounding check that verifies every claim in the letter against your materials. Generation is on-demand because the Opus calls are the expensive part — no point drafting letters for jobs you'll never touch.
 
-**Diagrams** — Mermaid sources in [flow.mmd](flow.mmd) and [architecture.mmd](architecture.mmd), embedded below as exact copies (a test keeps the copies in sync). [OVERVIEW.md](OVERVIEW.md) adds a component diagram, a data-model diagram, and a scheduled-run sequence diagram:
-
-*Job-processing funnel:*
-
-```mermaid
-flowchart TD
-    subgraph SRC[Sources]
-        LI[LinkedIn search]
-        GH[Greenhouse ATS]
-        LV[Lever ATS]
-        AS[Ashby ATS]
-        WD[Workday ATS]
-        FAN[Fanout sweep<br/><i>multi-ATS company sweep</i>]
-        EM[Gmail job alerts]
-        MAN[Manual entry]
-        ING[URL ingest<br/><i>job-agent ingest</i>]
-    end
-
-    LI --> F
-    GH --> F
-    LV --> F
-    AS --> F
-    WD --> F
-    FAN --> F
-    EM --> F
-    MAN --> F
-    ING --> F
-
-    F["1 · Pre-filter<br/><i>rules · free</i>"]
-    CL["2 · Cluster<br/><i>company + title key</i>"]
-    PS["3 · Prescreen<br/><i>Haiku · cheap gate</i>"]
-    SC["4 · Score<br/><i>Sonnet · assign tier</i>"]
-    GEN["5 · Generate<br/><i>Opus · on demand — not part of run</i>"]
-    UI["6 · Review &amp; apply<br/><i>Streamlit · operator console</i>"]
-
-    F -->|kept| CL
-    F -.->|dropped: dealbreaker /<br/>role / geography| X1((discarded))
-    CL -->|one canonical<br/>per cluster| PS
-    PS -->|approved| SC
-    PS -.->|rejected| X2((skipped))
-    SC -->|Strong Fit| GEN
-    SC -.->|Worth Reviewing /<br/>Long Shot / Skip| DB[(SQLite DB)]
-    GEN -->|cover letter + resume rec<br/>+ answers + grounding check| UI
-
-    CL -. "results replicate<br/>to sibling postings" .-> SIB[/sibling jobs/]
-
-    F --> DB
-    SC --> DB
-    GEN --> DB
-    UI <--> DB
-    HK["Housekeeping<br/><i>sweep · prune-closed</i>"]
-    HK -.->|mark expired / closed| DB
-    UI -.->|on-demand override:<br/>score / generate now| SC
-
-    classDef free fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20;
-    classDef cheap fill:#fff8e1,stroke:#f9a825,color:#7f6000;
-    classDef mid fill:#fff3e0,stroke:#ef6c00,color:#7f3e00;
-    classDef expensive fill:#fce4ec,stroke:#c2185b,color:#7a0c37;
-    classDef human fill:#e3f2fd,stroke:#1565c0,color:#0d3c78;
-    classDef store fill:#f3e5f5,stroke:#6a1b9a,color:#3e0764;
-
-    class F,CL free;
-    class PS cheap;
-    class SC mid;
-    class GEN expensive;
-    class UI human;
-    class DB store;
-```
-
-*System architecture:*
-
-```mermaid
-flowchart TD
-    OP["Operator<br/><i>reviews · edits · submits</i>"]
-
-    subgraph DRV[Google Drive]
-        direction TB
-        APP["Application packets<br/><i>tailored resume · cover letter</i>"]
-        REF["Living Reference Docs<br/><i>profile · STAR stories · narrative · rubric</i>"]
-        APP ~~~ REF
-    end
-
-    EMP["Employer ATS"]
-    OP -.->|edits| APP
-    APP -->|submitted manually| EMP
-
-    subgraph VM["muse-vm — always-on VM · Docker dev service"]
-        direction TB
-        UI["Streamlit operator console<br/><i>Jobs · Add Job · Stats</i>"]
-        CLI["job-agent CLI<br/><i>run · discover · sweep · prune-closed · score · generate · ingest<br/>batch-fetch · status · doctor · init-user · drive-auth<br/>sync-profile · tailor-resume · refresh-recs</i>"]
-        CRON["cron<br/><i>Mon 07:30 full run · Tue–Fri 07:30 email-only</i>"]
-        PIPE["Pipeline package<br/><i>discovery · scoring · generation · tailor<br/>queries · mutations · drive sync</i>"]
-        DB[("SQLite DB<br/>jobs · scores · applications")]
-        OUT["Application packet<br/><i>drafts in outputs/</i>"]
-        CRON -->|scheduled| CLI
-    end
-
-    OP --> UI
-    OP --> CLI
-
-    UI --> PIPE
-    CLI --> PIPE
-
-    SRC["Job sources<br/><i>LinkedIn · ATS boards · Gmail</i>"]
-    ANT["Anthropic API<br/><i>Haiku · Sonnet · Opus</i>"]
-    SRC --> PIPE
-    ANT --> PIPE
-    REF -.->|configures| PIPE
-
-    PIPE --> DB
-    PIPE --> OUT
-    DB -.->|materials_path| OUT
-    UI <-->|browse · edit · track| DB
-    OUT -->|final documents| APP
-
-    classDef mid fill:#fff3e0,stroke:#ef6c00,color:#7f3e00;
-    classDef human fill:#e3f2fd,stroke:#1565c0,color:#0d3c78;
-    classDef store fill:#f3e5f5,stroke:#6a1b9a,color:#3e0764;
-
-    class PIPE mid;
-    class OP,UI human;
-    class DB,OUT,APP store;
-```
+**Diagrams.** The rendered diagrams live in [OVERVIEW.md](OVERVIEW.md): the [funnel](OVERVIEW.md#the-funnel) and [system architecture](OVERVIEW.md#system-architecture), a [component diagram](OVERVIEW.md#component-view), the [data model](OVERVIEW.md#data-model-sqlite), and a [scheduled-run sequence](OVERVIEW.md#one-scheduled-run). Mermaid sources are in the repo root: `flow.mmd`, `architecture.mmd`, `components.mmd`, `data-model.mmd`, `sequence.mmd`.
 
 Every application lands in `outputs/<user>/{date}_{company}_{role}/`:
 
@@ -229,7 +160,7 @@ Materials generate for Strong Fit only by default; Worth Reviewing letters are p
 - **Batches API for scoring.** 50% cheaper than synchronous calls. Prompt-cache hits inside a batch are best-effort (concurrent requests usually miss), so the discount — not caching — is the real saving.
 - **Drive as source of truth (optional).** STAR stories and brag sheet can sync from Google Docs; generation entry points sync first (an explicit step with a 15-minute staleness guard) and never break when Drive is unreachable.
 
-`OVERVIEW.md` has the architecture quick reference.
+The full design-principles list is in [OVERVIEW.md](OVERVIEW.md#key-ideas-that-make-it-work), which also has the architecture quick reference.
 
 ## Eval harness
 

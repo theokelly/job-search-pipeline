@@ -21,57 +21,8 @@ collapsed so each real opportunity is evaluated once.
 
 The pipeline is a cost-descending funnel: each stage is more expensive per job than the
 last, so each stage tries to pass as few jobs as possible to the next.
-
-```
-   SOURCES                     A stage's job is to
- ┌──────────────────┐          shrink the pool cheaply
- │ LinkedIn search  │          before the pool hits a
- │ Greenhouse ATS   │          more expensive stage.
- │ Lever ATS        │
- │ Ashby ATS        │
- │ Workday ATS      │
- │ Fanout sweep     │
- │ Gmail job alerts │
- │ Manual entry     │
- │ URL ingest       │
- └────────┬─────────┘
-          │  raw postings
-          ▼
- ┌──────────────────────────────┐   Rule-based, FREE.
- │ 1. PRE-FILTER                │   Drops on dealbreaker keywords,
- │    (rules, no LLM)           │   wrong role type, or location
- └────────┬─────────────────────┘   outside target geography.
-          │  kept postings → saved to DB
-          ▼
- ┌──────────────────────────────┐   Collapses near-duplicate postings
- │ 2. CLUSTER                   │   (same role broadcast across many
- │    (company + title key)     │   cities) into ONE canonical job.
- └────────┬─────────────────────┘   Siblings inherit results later.
-          │  one canonical per cluster
-          ▼
- ┌──────────────────────────────┐   Haiku (cheapest LLM). A fast
- │ 3. PRESCREEN                 │   yes/no gate. Rejects obvious
- │    (Haiku)                   │   non-fits before real scoring.
- └────────┬─────────────────────┘
-          │  approved jobs
-          ▼
- ┌──────────────────────────────┐   Sonnet. Assigns a fit TIER +
- │ 4. SCORE                     │   skill/preference scores, gaps,
- │    (Sonnet)                  │   positioning notes, rationale.
- └────────┬─────────────────────┘   Tiers: Strong Fit / Worth
-          │  scored jobs            Reviewing / Long Shot / Skip.
-          ▼
- ┌──────────────────────────────┐   Opus (most expensive). Runs
- │ 5. GENERATE                  │   only for Strong Fit by default.
- │    (Opus)                    │   Produces cover letter +
- └────────┬─────────────────────┘   resume recommendation.
-          │  application materials
-          ▼
- ┌──────────────────────────────┐   Human reviews, edits, applies,
- │ 6. REVIEW (Streamlit UI)     │   and tracks outcome. Can override
- │    (human in the loop)       │   filters / score / generate on demand.
- └──────────────────────────────┘
-```
+The README shows the same funnel as a text visual; the diagram under
+"Rendered flow" below is the detailed version.
 
 Once a stage's result is computed for the canonical job in a cluster, it is **replicated**
 onto all the sibling postings for free — so the UI and queries treat each city's posting as
