@@ -12,7 +12,7 @@ Agentic pipeline for job discovery, fit scoring, and application-material genera
 
 **Generate.** On demand, per job: cover letter (Opus), resume recommendations, application-form answers, and a grounding check that verifies every claim in the letter against your materials. Generation is on-demand because the Opus calls are the expensive part — no point drafting letters for jobs you'll never touch.
 
-**Diagrams** — Mermaid sources in [flow.mmd](flow.mmd) and [architecture.mmd](architecture.mmd):
+**Diagrams** — Mermaid sources in [flow.mmd](flow.mmd) and [architecture.mmd](architecture.mmd), embedded below as exact copies (a test keeps the copies in sync). [OVERVIEW.md](OVERVIEW.md) adds a component diagram, a data-model diagram, and a scheduled-run sequence diagram:
 
 *Job-processing funnel:*
 
@@ -24,8 +24,10 @@ flowchart TD
         LV[Lever ATS]
         AS[Ashby ATS]
         WD[Workday ATS]
+        FAN[Fanout sweep<br/><i>multi-ATS company sweep</i>]
         EM[Gmail job alerts]
         MAN[Manual entry]
+        ING[URL ingest<br/><i>job-agent ingest</i>]
     end
 
     LI --> F
@@ -33,14 +35,16 @@ flowchart TD
     LV --> F
     AS --> F
     WD --> F
+    FAN --> F
     EM --> F
     MAN --> F
+    ING --> F
 
     F["1 · Pre-filter<br/><i>rules · free</i>"]
     CL["2 · Cluster<br/><i>company + title key</i>"]
     PS["3 · Prescreen<br/><i>Haiku · cheap gate</i>"]
     SC["4 · Score<br/><i>Sonnet · assign tier</i>"]
-    GEN["5 · Generate<br/><i>Opus · on demand</i>"]
+    GEN["5 · Generate<br/><i>Opus · on demand — not part of run</i>"]
     UI["6 · Review &amp; apply<br/><i>Streamlit · operator console</i>"]
 
     F -->|kept| CL
@@ -50,7 +54,7 @@ flowchart TD
     PS -.->|rejected| X2((skipped))
     SC -->|Strong Fit| GEN
     SC -.->|Worth Reviewing /<br/>Long Shot / Skip| DB[(SQLite DB)]
-    GEN -->|cover letter +<br/>resume rec| UI
+    GEN -->|cover letter + resume rec<br/>+ answers + grounding check| UI
 
     CL -. "results replicate<br/>to sibling postings" .-> SIB[/sibling jobs/]
 
@@ -58,6 +62,8 @@ flowchart TD
     SC --> DB
     GEN --> DB
     UI <--> DB
+    HK["Housekeeping<br/><i>sweep · prune-closed</i>"]
+    HK -.->|mark expired / closed| DB
     UI -.->|on-demand override:<br/>score / generate now| SC
 
     classDef free fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20;
@@ -92,12 +98,20 @@ flowchart TD
     OP -.->|edits| APP
     APP -->|submitted manually| EMP
 
-    UI["Streamlit operator console<br/><i>Jobs · Add Job · Stats</i>"]
-    CLI["job-agent CLI<br/><i>run · generate · doctor · sync-profile</i>"]
+    subgraph VM["muse-vm — always-on VM · Docker dev service"]
+        direction TB
+        UI["Streamlit operator console<br/><i>Jobs · Add Job · Stats</i>"]
+        CLI["job-agent CLI<br/><i>run · discover · sweep · prune-closed · score · generate · ingest<br/>batch-fetch · status · doctor · init-user · drive-auth<br/>sync-profile · tailor-resume · refresh-recs</i>"]
+        CRON["cron<br/><i>Mon 07:30 full run · Tue–Fri 07:30 email-only</i>"]
+        PIPE["Pipeline package<br/><i>discovery · scoring · generation · tailor<br/>queries · mutations · drive sync</i>"]
+        DB[("SQLite DB<br/>jobs · scores · applications")]
+        OUT["Application packet<br/><i>drafts in outputs/</i>"]
+        CRON -->|scheduled| CLI
+    end
+
     OP --> UI
     OP --> CLI
 
-    PIPE["Pipeline package<br/><i>discovery · scoring · generation · builders</i>"]
     UI --> PIPE
     CLI --> PIPE
 
@@ -107,8 +121,6 @@ flowchart TD
     ANT --> PIPE
     REF -.->|configures| PIPE
 
-    DB[("SQLite DB<br/>jobs · scores · applications")]
-    OUT["Application packet<br/><i>drafts in outputs/</i>"]
     PIPE --> DB
     PIPE --> OUT
     DB -.->|materials_path| OUT
@@ -157,7 +169,7 @@ docker compose run --rm --service-ports dev
 The container builds a venv and installs dependencies on first start. Inside it:
 
 ```bash
-job-agent run --linkedin --email-days 14   # discover new jobs, score the unscored
+job-agent run --linkedin --email --email-days 14   # discover new jobs, score the unscored
 job-agent generate                         # materials for Strong Fit jobs
 job-agent tailor-resume outputs/<user>/<date>_<company>_<role>
 job-agent doctor                            # health check: profile, env, file sync
@@ -167,9 +179,29 @@ Bulk generate skips jobs you've already marked applied / rejected / not pursuing
 
 Prefer a UI? `bash run_ui.sh` starts Streamlit at http://localhost:8501 — review scores, generate materials per job, and tailor resumes from the browser.
 
+## Commands
+
+| Group | Command | What it does |
+|---|---|---|
+| Core pipeline | `run` | One full pass: sweep → discover → prune-closed → score. Generation is not part of it. |
+| Core pipeline | `discover` | Fetch new postings: ATS APIs, optionally LinkedIn search, Gmail alerts, or fan-out. |
+| Core pipeline | `score` | Score unscored active jobs (Haiku prescreen, then Sonnet). |
+| Core pipeline | `generate` | Generate application materials, Strong Fit by default. |
+| Housekeeping | `sweep` | Mark jobs not re-seen within `--days` as expired. |
+| Housekeeping | `prune-closed` | Mark active LinkedIn postings showing "No longer accepting applications" as closed. |
+| On demand | `ingest` | Add individual posting URLs through the standard gate; `--score` also scores just those. |
+| On demand | `batch-fetch` | Collect results from a previously submitted Anthropic batch and persist them. |
+| On demand | `tailor-resume` | Apply a `resume_recommendation.md` to a copy of the base resume PPTX. |
+| On demand | `refresh-recs` | Regenerate resume recommendations with the current prompt. |
+| On demand | `status` | Job counts, tier breakdown, last activity. |
+| On demand | `doctor` | Read-only health check: env, profile validity, source staleness. |
+| Setup & sync | `init-user` | Create the user record in the database (once, at setup). |
+| Setup & sync | `drive-auth` | One-time Google Drive OAuth setup. |
+| Setup & sync | `sync-profile` | Sync profile source files from Google Drive (dry-run by default). |
+
 ## Operations
 
-The production deployment runs on an always-on VM: the Docker `dev` service hosts both the scheduled CLI runs and the Streamlit UI (port 8501). A cron wrapper runs the pipeline at 07:30 Mon–Fri (Europe/Amsterdam) — Monday is the full run (`run --email --fanout`), Tue–Fri are email-only (`run --email`) — with logs kept per day. Nothing auto-submits applications; generation and submission stay human-triggered.
+The author's own production deployment (one instance's setup, not a requirement) runs on an always-on VM: the Docker `dev` service hosts both the scheduled CLI runs and the Streamlit UI (port 8501). A cron wrapper runs the pipeline at 07:30 Mon–Fri (Europe/Amsterdam) — Monday is the full run (`run --email --fanout`), Tue–Fri are email-only (`run --email`) — with logs kept per day. Nothing auto-submits applications; generation and submission stay human-triggered.
 
 Ad-hoc additions go through the same gate as discovered jobs: `job-agent ingest <url> [<url> …]` fetches and stores postings, and `--score` also prescreens and scores them. `job-agent prune-closed` (also part of `run`) marks postings that have closed or expired so they leave the active pool.
 
