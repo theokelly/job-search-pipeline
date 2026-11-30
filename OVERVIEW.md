@@ -447,6 +447,7 @@ Only `active` jobs flow through scoring, generation, and the UI.
 | `src/job_agent/tailor.py` + `layout_check.py` | Resume tailoring: applies recommendation edits to a copy of the base PPTX; the layout check estimates wrapped line counts with real glyph metrics and flags edits that would overflow their text frame. |
 | `src/job_agent/cover_letter_doc.py` | Builds the styled Google Doc of a cover letter in the monthly Drive folder. |
 | `src/job_agent/drive_sync.py` | Google Drive services, and the profile source sync (STAR stories, brag sheet) behind the generation entry points' freshness step. |
+| `src/job_agent/tiers.py` / `settings.py` / `doctor.py` / `resume_mirror.py` | The shared vocabulary and runtime plumbing: the tier names, runtime config read from the profile (models, limits, batch behavior), the `doctor` health checks, and the base-resume Markdown mirror rendered from the Drive PPTX. |
 | `app/streamlit_app.py` | The Streamlit operator console (Jobs / Add Job / Stats). |
 | `profile/` | The person's config, rubric, and source documents (gitignored). |
 | `outputs/` | Generated application materials (gitignored). |
