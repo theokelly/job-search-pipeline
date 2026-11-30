@@ -55,19 +55,27 @@ The pipeline is a cost-descending funnel: each stage is more expensive per job t
  └──────────────────────────────┘
 ```
 
+Rendered diagrams of the whole system are in [OVERVIEW.md](OVERVIEW.md): the [funnel in detail](OVERVIEW.md#the-funnel), [system architecture](OVERVIEW.md#system-architecture), a [component diagram](OVERVIEW.md#component-view), the [data model](OVERVIEW.md#data-model-sqlite), and a [scheduled-run sequence](OVERVIEW.md#one-scheduled-run). Mermaid sources are in the repo root: `flow.mmd`, `architecture.mmd`, `components.mmd`, `data-model.mmd`, `sequence.mmd`.
+
 ## How it works
 
-**Discover.** Pulls postings from LinkedIn, Greenhouse / Lever / Ashby / Workday ATS APIs, Gmail job alerts, and manual adds. Deterministic rule pre-filters drop obvious non-fits before any LLM call is spent.
+**Discover.** Pulls postings from LinkedIn, Greenhouse / Lever / Ashby / Workday ATS APIs, Gmail job alerts, and manual adds. A weekly fan-out sweep also walks the configured companies' ATS boards directly, which catches postings the alert channels miss. Postings are deduplicated as they are saved, so re-running discovery never creates copies.
 
-**Prescreen.** Haiku does a cheap binary fit check on everything that survives the filters.
+**Pre-filter.** Deterministic rules from your profile drop obvious non-fits before any LLM call is spent: dealbreaker keywords, wrong role types, locations outside your target geography. The cut is free and instant, and it is the highest-volume cut in the funnel.
 
-**Score.** Sonnet scores fit structurally — skill fit, preference alignment, gaps, positioning notes — into tiers: Strong Fit, Worth Reviewing, Long Shot, Skip. Runs through the Batches API at a 50% discount.
+**Cluster.** The same role posted in ten cities arrives as ten postings but is one opportunity. Postings that share a company + title key collapse into one canonical job; everything downstream happens once, for the canonical, and the result is replicated to the sibling postings for free.
 
-**Generate.** On demand, per job: cover letter (Opus), resume recommendations, application-form answers, and a grounding check that verifies every claim in the letter against your materials. Generation is on-demand because the Opus calls are the expensive part — no point drafting letters for jobs you'll never touch.
+**Prescreen.** Haiku does a cheap binary fit check on everything that survives the filters. The decision and its reason are stored per job, and a rejection is not final: you can override it in the UI, and the override sticks.
 
-**Diagrams.** The rendered diagrams live in [OVERVIEW.md](OVERVIEW.md): the [funnel](OVERVIEW.md#the-funnel) and [system architecture](OVERVIEW.md#system-architecture), a [component diagram](OVERVIEW.md#component-view), the [data model](OVERVIEW.md#data-model-sqlite), and a [scheduled-run sequence](OVERVIEW.md#one-scheduled-run). Mermaid sources are in the repo root: `flow.mmd`, `architecture.mmd`, `components.mmd`, `data-model.mmd`, `sequence.mmd`.
+**Score.** Sonnet scores fit structurally — skill fit and preference alignment as separate subscores, plus gaps, positioning notes, and a recommended resume version — into tiers: Strong Fit, Worth Reviewing, Long Shot, Skip. Runs through the Batches API at a 50% discount. The scoring prompts are calibrated against a golden-case eval set, so a prompt change that moves scores shows up as an eval diff first.
 
-Every application lands in `outputs/<user>/{date}_{company}_{role}/`:
+**Generate.** On demand, per job: cover letter (Opus), resume recommendations, application-form answers, and a grounding check that verifies every claim in the letter against your materials. Generation is on-demand because the Opus calls are the expensive part — no point drafting letters for jobs you'll never touch. Two gates guard the drafts: a claim check flags numbers or claims in the resume edits that your materials don't support, and anything the grounding check can't verify comes back marked REVIEW rather than passing silently.
+
+**Review.** Everything lands in the Streamlit UI: browse by tier, read the score rationale and the drafts, mark jobs applied, interviewing, or rejected, and trigger scoring, generation, tailoring, or the cover-letter Doc per job. The pipeline stops at drafts; submitting is always a human action.
+
+## Output packet
+
+Every generated application lands in `outputs/<user>/{date}_{company}_{role}/`:
 
 | File | Contents |
 |---|---|
