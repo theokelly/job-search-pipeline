@@ -1,25 +1,52 @@
-"""Docs/diagram drift guard (Phase H follow-up).
+"""Guard against diagram drift between the .mmd sources and the copies
+embedded in the docs.
 
-OVERVIEW.md embeds copies of both Mermaid diagrams — that duplication
-is how they drifted from the code in the first place. This test fails
-when an embedded copy no longer matches its .mmd source, so a diagram
-edit must mirror OVERVIEW in the same commit.
+OVERVIEW.md embeds all five diagrams (funnel, system architecture,
+components, data model, scheduled-run sequence); README.md embeds the
+funnel and the system architecture. If you edit a diagram, edit the .mmd
+source and re-embed the copies — this test fails otherwise.
 """
+
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
+# (source file, index of the embedded copy in the doc)
+OVERVIEW_BLOCKS = [
+    ("flow.mmd", 0),
+    ("architecture.mmd", 1),
+    ("components.mmd", 2),
+    ("data-model.mmd", 3),
+    ("sequence.mmd", 4),
+]
+README_BLOCKS = [
+    ("flow.mmd", 0),
+    ("architecture.mmd", 1),
+]
 
-def _mermaid_blocks(md_text: str) -> list[str]:
-    return [b.strip("\n") for b in re.findall(r"```mermaid\n(.*?)```", md_text, re.S)]
+
+def _mermaid_blocks(doc: str) -> list[str]:
+    text = (ROOT / doc).read_text()
+    return [b.strip("\n") for b in re.findall(r"```mermaid\n(.*?)```", text, re.S)]
 
 
-def test_overview_diagram_copies_match_sources():
-    blocks = _mermaid_blocks((ROOT / "OVERVIEW.md").read_text())
-    assert len(blocks) == 2, "expected the flow + architecture copies in OVERVIEW.md"
-    flow = (ROOT / "flow.mmd").read_text().strip("\n")
-    architecture = (ROOT / "architecture.mmd").read_text().strip("\n")
-    assert blocks[0] == flow, "OVERVIEW's rendered-flow copy drifted from flow.mmd"
-    assert blocks[1] == architecture, \
-        "OVERVIEW's architecture copy drifted from architecture.mmd"
+def _check(doc: str, mapping: list[tuple[str, int]]) -> None:
+    blocks = _mermaid_blocks(doc)
+    assert len(blocks) == len(mapping), (
+        f"{doc} has {len(blocks)} Mermaid blocks, expected {len(mapping)}"
+    )
+    for source, idx in mapping:
+        expected = (ROOT / source).read_text().strip("\n")
+        assert blocks[idx] == expected, (
+            f"{doc} Mermaid block {idx} has drifted from {source} — "
+            "edit the .mmd source and re-embed the copy"
+        )
+
+
+def test_overview_diagrams_match_sources():
+    _check("OVERVIEW.md", OVERVIEW_BLOCKS)
+
+
+def test_readme_diagrams_match_sources():
+    _check("README.md", README_BLOCKS)
