@@ -107,7 +107,7 @@ flowchart TD
     CL["2 · Cluster<br/><i>company + title key</i>"]
     PS["3 · Prescreen<br/><i>Haiku · cheap gate</i>"]
     SC["4 · Score<br/><i>Sonnet · assign tier</i>"]
-    GEN["5 · Generate<br/><i>Opus · on demand</i>"]
+    GEN["5 · Generate<br/><i>Opus · on demand — not part of run</i>"]
     UI["6 · Review &amp; apply<br/><i>Streamlit · operator console</i>"]
 
     F -->|kept| CL
@@ -117,7 +117,7 @@ flowchart TD
     PS -.->|rejected| X2((skipped))
     SC -->|Strong Fit| GEN
     SC -.->|Worth Reviewing /<br/>Long Shot / Skip| DB[(SQLite DB)]
-    GEN -->|cover letter +<br/>resume rec| UI
+    GEN -->|cover letter + resume rec<br/>+ answers + grounding check| UI
 
     CL -. "results replicate<br/>to sibling postings" .-> SIB[/sibling jobs/]
 
@@ -178,7 +178,7 @@ flowchart TD
         UI["Streamlit operator console<br/><i>Jobs · Add Job · Stats</i>"]
         CLI["job-agent CLI<br/><i>run · discover · sweep · prune-closed · score · generate · ingest<br/>batch-fetch · status · doctor · init-user · drive-auth<br/>sync-profile · tailor-resume · refresh-recs</i>"]
         CRON["cron<br/><i>Mon 07:30 full run · Tue–Fri 07:30 email-only</i>"]
-        PIPE["Pipeline package<br/><i>discovery · scoring · generation · builders</i>"]
+        PIPE["Pipeline package<br/><i>discovery · scoring · generation · tailor<br/>queries · mutations · drive sync</i>"]
         DB[("SQLite DB<br/>jobs · scores · applications")]
         OUT["Application packet<br/><i>drafts in outputs/</i>"]
         CRON -->|scheduled| CLI
@@ -209,6 +209,56 @@ flowchart TD
     class PIPE mid;
     class OP,UI human;
     class DB,OUT,APP store;
+```
+
+### Component view
+
+The system picture treats the package as one box. Inside it, the split that
+matters: the CLI drives everything through the stage entry points, while the
+UI also reads through `queries.py`, writes through `mutations.py`, and calls
+the builder modules directly.
+
+```mermaid
+flowchart TD
+    subgraph ENTRY[Entry points]
+        CLI["job-agent CLI<br/><i>cli.py · Typer</i>"]
+        UI["Streamlit UI<br/><i>app/streamlit_app.py</i>"]
+    end
+
+    subgraph PKG[Shared package — src/job_agent]
+        PIPE["pipeline.py<br/><i>stage re-exports</i>"]
+        STAGES["stages/<br/><i>discover · ingest · score · generate<br/>housekeeping · single-job</i>"]
+        DISC["discovery/<br/><i>one module per source + fetch</i>"]
+        SCORING["scoring/<br/><i>prescreen · score prompts</i>"]
+        GEN["generation/<br/><i>cover letter · resume rec · answers<br/>claim check · truthfulness</i>"]
+        QUERIES["queries.py<br/><i>UI read models</i>"]
+        MUT["mutations.py<br/><i>UI write actions</i>"]
+        BUILD["Builders<br/><i>tailor.py + layout_check.py<br/>cover_letter_doc.py</i>"]
+        DBM["db.py<br/><i>SQLModel schema</i>"]
+        OUT["output.py<br/><i>application packet writer</i>"]
+        CFG["config.py + profile/<br/><i>control plane</i>"]
+        DRV["drive_sync.py<br/><i>Drive services · profile sync</i>"]
+        BATCH["batches.py<br/><i>Anthropic Batches API</i>"]
+    end
+
+    CLI --> PIPE
+    UI -->|single-job actions| PIPE
+    UI --> QUERIES
+    UI --> MUT
+    UI --> BUILD
+
+    PIPE --> STAGES
+    STAGES --> DISC
+    STAGES --> SCORING
+    STAGES --> GEN
+    STAGES --> DBM
+    STAGES --> OUT
+    SCORING --> BATCH
+    QUERIES --> DBM
+    MUT --> DBM
+    BUILD --> DRV
+    CFG -.->|configures| STAGES
+    STAGES -.->|profile freshness| DRV
 ```
 
 ---
@@ -248,10 +298,63 @@ A single SQLite database is the shared state between the CLI pipeline and the UI
 | Table | Represents |
 |---|---|
 | **User** | The profile owner (this build is single-user, but keyed for multi-user). |
-| **Job** | One posting: source, company, title, location, URL, JD text, `status` (active / expired / closed). |
+| **Job** | One posting: source, company, title, location, URL, JD text, `status` (active / expired / closed / out_of_scope — a deliberate user-side hide). |
 | **Score** | An LLM scoring result for a job: tier, sub-scores, gaps, positioning, rationale. |
 | **Application** | A generated application: points at the folder of materials on disk. |
-| **UserJobMeta** | Per-job/user state: prescreen decision and application tracking status (applied / interviewing / offer / rejected). |
+| **UserJobMeta** | Per-job/user state: prescreen decision and application tracking status (applied / interviewing / offer / rejected / not_pursuing). |
+
+The same model as a diagram:
+
+```mermaid
+erDiagram
+    USER ||--o{ SCORE : "owns"
+    USER ||--o{ APPLICATION : "owns"
+    USER ||--o{ USERJOBMETA : "owns"
+    JOB ||--o{ SCORE : "scored as"
+    JOB ||--o{ APPLICATION : "materials for"
+    JOB ||--o{ USERJOBMETA : "tracked via"
+    JOB }o--o{ JOB : "cluster siblings — shared company + title key"
+
+    USER {
+        int id PK
+        string slug
+        string profile_path
+    }
+    JOB {
+        string id PK
+        string source
+        string company
+        string title
+        string location
+        string status "active | expired | closed | out_of_scope"
+    }
+    SCORE {
+        int id PK
+        string job_id FK
+        int user_id FK
+        string tier
+        int skill_fit
+        int preference_alignment
+    }
+    APPLICATION {
+        int id PK
+        string job_id FK
+        int user_id FK
+        string materials_path
+        string outcome
+    }
+    USERJOBMETA {
+        int id PK
+        string job_id FK
+        int user_id FK
+        string app_status "applied | interviewing | offer | rejected | not_pursuing"
+        string prescreen_status "approved | rejected | manual_override"
+    }
+    FANOUTDEADURL {
+        string url PK
+        datetime last_seen
+    }
+```
 
 Generated materials are written to disk under `outputs/{user}/{date}_{company}_{role}/`
 (`cover_letter.md`, `resume_recommendation.md`, `score.json`, `job.md`), while the DB tracks
@@ -261,18 +364,57 @@ where they live and what state each application is in.
 
 ## The two entry points
 
-Both call the **same** shared code — the stage entry points re-exported from
-`src/job_agent/pipeline.py` (implementations in `src/job_agent/stages/`):
+Both are built on the **same** shared package. The batch stages are the entry
+points re-exported from `src/job_agent/pipeline.py` (implementations in
+`src/job_agent/stages/`); the UI additionally uses the package's read models,
+write actions, and builder modules directly:
 
 - **CLI (`job-agent`)** — the batch path: `job-agent run` does sweep → discover →
   prune closed → score. Generation is separate (`job-agent generate`, or per-job from
   the UI). Plus `ingest` (add jobs by URL through the standard gate) and utilities:
   `status`, `doctor`, `sync-profile`, `tailor-resume`, `batch-fetch`, `refresh-recs`,
-  `init-user`, `drive-auth`.
+  `init-user`, `drive-auth`. The stages also exist as standalone commands —
+  `discover`, `sweep`, `prune-closed`, `score` — for partial runs and recovery.
 - **Streamlit UI** — the operator console: browse and filter jobs, add a job by URL,
   read scores and drafts, trigger single-job score/generate/tailor/cover-letter-Doc
-  synchronously, track outcomes, and view pipeline stats.
+  synchronously, track outcomes, and view pipeline stats. It reaches the shared code
+  four ways: the pipeline's single-job functions (`score_one`, `generate_one`),
+  `queries.py` for read models, `mutations.py` for write actions, and the builder
+  modules (`tailor.py`, `cover_letter_doc.py`) directly.
 
+
+### One scheduled run
+
+What `job-agent run` actually does, in order — including the batch lifecycle
+the funnel diagram leaves out:
+
+```mermaid
+sequenceDiagram
+    participant Cron
+    participant CLI as job-agent CLI
+    participant Stages
+    participant Sources as Job sources
+    participant Batch as Anthropic Batches API
+    participant DB as SQLite DB
+
+    Cron->>CLI: run --email (--fanout on Mondays)
+    CLI->>Stages: sweep — mark stale jobs expired
+    CLI->>Stages: discover
+    Stages->>Sources: fetch postings (ATS APIs · LinkedIn · Gmail)
+    Sources-->>Stages: raw postings
+    Stages->>DB: pre-filter → cluster → save kept postings
+    CLI->>Stages: prune-closed — LinkedIn "no longer accepting" → closed
+    CLI->>Stages: score unscored active jobs
+    Stages->>Batch: submit prescreen + score batches
+    alt batch completes
+        Batch-->>Stages: results
+        Stages->>DB: persist scores, replicate to cluster siblings
+    else batch errors or times out
+        Stages->>Stages: synchronous fallback, same prompts
+        Stages->>DB: persist scores, replicate to cluster siblings
+    end
+    Note over CLI,DB: A submitted batch can also be collected later with<br/>job-agent batch-fetch. Generation never runs here —<br/>it is on demand, per job or via job-agent generate.
+```
 ---
 
 ## Housekeeping
@@ -297,12 +439,16 @@ Only `active` jobs flow through scoring, generation, and the UI.
 | `src/job_agent/filter.py` | The free rule-based pre-filter. |
 | `src/job_agent/clustering.py` | Cluster-key derivation and canonical selection. |
 | `src/job_agent/scoring/` | Prescreen (Haiku) + score (Sonnet) prompts and logic. |
-| `src/job_agent/generation/` | Cover letter + resume recommendation (Opus). |
+| `src/job_agent/generation/` | Cover letter, resume recommendation, application answers, and the claim/grounding checks on them. |
 | `src/job_agent/batches.py` | Anthropic Batches API submit/poll/collect helpers. |
 | `src/job_agent/db.py` | SQLModel schema + session helpers. |
-| `src/job_agent/queries.py` | The UI's read models (job list, job detail, stats) — pure DB queries, unit-tested; the app only renders and caches. |
+| `src/job_agent/queries.py` | The UI's read models (job list, job detail, stats) — pure DB queries, unit-tested; the app renders and caches them. |
+| `src/job_agent/mutations.py` | The UI's write actions: application-status tracking (applied cluster-wide, so siblings stay consistent) and manual job saves. |
+| `src/job_agent/tailor.py` + `layout_check.py` | Resume tailoring: applies recommendation edits to a copy of the base PPTX; the layout check estimates wrapped line counts with real glyph metrics and flags edits that would overflow their text frame. |
+| `src/job_agent/cover_letter_doc.py` | Builds the styled Google Doc of a cover letter in the monthly Drive folder. |
+| `src/job_agent/drive_sync.py` | Google Drive services, and the profile source sync (STAR stories, brag sheet) behind the generation entry points' freshness step. |
 | `app/streamlit_app.py` | The Streamlit operator console (Jobs / Add Job / Stats). |
 | `profile/` | The person's config, rubric, and source documents (gitignored). |
 | `outputs/` | Generated application materials (gitignored). |
-| `flow.mmd` / `architecture.mmd` | The funnel and system-architecture diagrams (Mermaid sources). |
+| `flow.mmd` / `architecture.mmd` / `components.mmd` / `data-model.mmd` / `sequence.mmd` | The Mermaid diagram sources. Copies are embedded in this file and the README; `tests/test_docs_diagrams.py` keeps every copy in sync. |
 ```

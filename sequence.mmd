@@ -1,0 +1,25 @@
+sequenceDiagram
+    participant Cron
+    participant CLI as job-agent CLI
+    participant Stages
+    participant Sources as Job sources
+    participant Batch as Anthropic Batches API
+    participant DB as SQLite DB
+
+    Cron->>CLI: run --email (--fanout on Mondays)
+    CLI->>Stages: sweep — mark stale jobs expired
+    CLI->>Stages: discover
+    Stages->>Sources: fetch postings (ATS APIs · LinkedIn · Gmail)
+    Sources-->>Stages: raw postings
+    Stages->>DB: pre-filter → cluster → save kept postings
+    CLI->>Stages: prune-closed — LinkedIn "no longer accepting" → closed
+    CLI->>Stages: score unscored active jobs
+    Stages->>Batch: submit prescreen + score batches
+    alt batch completes
+        Batch-->>Stages: results
+        Stages->>DB: persist scores, replicate to cluster siblings
+    else batch errors or times out
+        Stages->>Stages: synchronous fallback, same prompts
+        Stages->>DB: persist scores, replicate to cluster siblings
+    end
+    Note over CLI,DB: A submitted batch can also be collected later with<br/>job-agent batch-fetch. Generation never runs here —<br/>it is on demand, per job or via job-agent generate.

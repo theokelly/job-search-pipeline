@@ -1,0 +1,48 @@
+erDiagram
+    USER ||--o{ SCORE : "owns"
+    USER ||--o{ APPLICATION : "owns"
+    USER ||--o{ USERJOBMETA : "owns"
+    JOB ||--o{ SCORE : "scored as"
+    JOB ||--o{ APPLICATION : "materials for"
+    JOB ||--o{ USERJOBMETA : "tracked via"
+    JOB }o--o{ JOB : "cluster siblings — shared company + title key"
+
+    USER {
+        int id PK
+        string slug
+        string profile_path
+    }
+    JOB {
+        string id PK
+        string source
+        string company
+        string title
+        string location
+        string status "active | expired | closed | out_of_scope"
+    }
+    SCORE {
+        int id PK
+        string job_id FK
+        int user_id FK
+        string tier
+        int skill_fit
+        int preference_alignment
+    }
+    APPLICATION {
+        int id PK
+        string job_id FK
+        int user_id FK
+        string materials_path
+        string outcome
+    }
+    USERJOBMETA {
+        int id PK
+        string job_id FK
+        int user_id FK
+        string app_status "applied | interviewing | offer | rejected | not_pursuing"
+        string prescreen_status "approved | rejected | manual_override"
+    }
+    FANOUTDEADURL {
+        string url PK
+        datetime last_seen
+    }
