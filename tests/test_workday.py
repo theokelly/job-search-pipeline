@@ -154,23 +154,26 @@ def _install_fake_clock(monkeypatch):
     return clock
 
 
-def test_pace_first_call_and_same_tenant(monkeypatch):
+def test_pace_spaces_requests(monkeypatch):
     clock = _install_fake_clock(monkeypatch)
-    workday._pace('philips')
+    workday._pace()
     assert clock.sleeps == []
     clock.now += 0.2
-    workday._pace('philips')
+    workday._pace()
     assert len(clock.sleeps) == 1
     assert clock.sleeps[0] == _pytest.approx(workday._MIN_INTERVAL - 0.2)
 
 
-def test_pace_tenant_switch_waits_out_cooldown(monkeypatch):
+def test_begin_tenant_cools_down_only_on_switch(monkeypatch):
     clock = _install_fake_clock(monkeypatch)
-    workday._pace('philips')
-    clock.now += 10.0
-    workday._pace('unilever')
+    workday._begin_tenant('philips')
+    assert clock.sleeps == []
+    # Switch 10s after the previous tenant's last request: wait the rest.
+    monkeypatch.setattr(workday, '_last_request_at', clock.now - 10.0)
+    workday._begin_tenant('unilever')
     assert clock.sleeps == [_pytest.approx(workday._TENANT_COOLDOWN - 10.0)]
-    # Once the cooldown has elapsed, a further switch is free.
-    clock.now += workday._TENANT_COOLDOWN + 5.0
-    workday._pace('darktrace')
+    # Same tenant again, and a switch after the window: no wait.
+    workday._begin_tenant('unilever')
+    monkeypatch.setattr(workday, '_last_request_at', clock.now - workday._TENANT_COOLDOWN - 5.0)
+    workday._begin_tenant('darktrace')
     assert len(clock.sleeps) == 1

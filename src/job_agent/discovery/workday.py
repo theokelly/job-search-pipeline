@@ -54,27 +54,37 @@ _TENANT_COOLDOWN = 75.0
 _last_request_at = 0.0
 _last_tenant: str | None = None
 _pace_lock = threading.Lock()
+# Only one tenant fetches at a time. The wd3 budget is shared across
+# tenants, and pooled discovery would otherwise interleave them
+# request-by-request: that burns the budget faster, and a per-request
+# switch cooldown stalls outright (each request sees a switch and sleeps
+# out the cooldown while holding the pace lock — a pooled verification
+# run on 2026-12-02 sat effectively stalled for an hour). Serializing
+# whole tenant fetches makes the cooldown a single wait between tenants.
+_tenant_slot = threading.Lock()
 
 
-def _pace(tenant: str | None = None) -> None:
-    """Keep at least _MIN_INTERVAL seconds between Workday requests.
-
-    On a tenant switch, hold out _TENANT_COOLDOWN since the previous
-    tenant's last request instead. The lock is held across the sleep so
-    concurrent fetches (discovery runs boards in parallel threads) cannot
-    slip requests past each other's pacing.
-    """
-    global _last_request_at, _last_tenant
+def _pace() -> None:
+    """Keep at least _MIN_INTERVAL seconds between Workday requests."""
+    global _last_request_at
     with _pace_lock:
-        elapsed = time.monotonic() - _last_request_at
-        wait = _MIN_INTERVAL - elapsed
-        if tenant is not None and _last_tenant is not None and tenant != _last_tenant:
-            wait = max(wait, _TENANT_COOLDOWN - elapsed)
+        wait = _MIN_INTERVAL - (time.monotonic() - _last_request_at)
         if wait > 0:
             time.sleep(wait)
         _last_request_at = time.monotonic()
-        if tenant is not None:
-            _last_tenant = tenant
+
+
+def _begin_tenant(tenant: str) -> None:
+    """Mark the start of a tenant's fetch; cool down on a switch.
+
+    Called once per fetch_jobs call, with _tenant_slot held.
+    """
+    global _last_tenant
+    if _last_tenant is not None and _last_tenant != tenant:
+        wait = _TENANT_COOLDOWN - (time.monotonic() - _last_request_at)
+        if wait > 0:
+            time.sleep(wait)
+    _last_tenant = tenant
 
 
 def _with_429_retry(call):
@@ -115,7 +125,7 @@ def _list_postings(host: str, tenant: str, site: str, search_text: str) -> list[
     limit = 20
     while True:
         def _post():
-            _pace(tenant)
+            _pace()
             r = httpx.post(
                 url,
                 json={"searchText": search_text, "appliedFacets": {},
@@ -141,7 +151,7 @@ def _fetch_detail(host: str, tenant: str, site: str, external_path: str) -> dict
     url = f"https://{host}/wday/cxs/{tenant}/{site}{external_path}"
 
     def _get():
-        _pace(tenant)
+        _pace()
         r = httpx.get(url, headers=_HEADERS, timeout=20)
         r.raise_for_status()
         return r
@@ -150,6 +160,19 @@ def _fetch_detail(host: str, tenant: str, site: str, external_path: str) -> dict
 
 
 def fetch_jobs(
+    company: str,
+    workday_board: str,
+    queries: list[str] | None = None,
+    max_details: int = 150,
+) -> list[Job]:
+    """Fetch one tenant's postings, serialized against other tenants."""
+    _, tenant, _ = _split_board(workday_board)
+    with _tenant_slot:
+        _begin_tenant(tenant)
+        return _fetch_jobs(company, workday_board, queries=queries, max_details=max_details)
+
+
+def _fetch_jobs(
     company: str,
     workday_board: str,
     queries: list[str] | None = None,
