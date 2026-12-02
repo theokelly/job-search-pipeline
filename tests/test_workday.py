@@ -130,3 +130,47 @@ def test_list_postings_gives_up_after_retries(monkeypatch):
     with _pytest.raises(_httpx.HTTPStatusError):
         workday._list_postings("h", "t", "s", "data")
     assert attempts["n"] == len(workday._RETRY_DELAYS) + 1
+
+
+class _FakeClock:
+    def __init__(self):
+        self.now = 1000.0
+        self.sleeps = []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+def _install_fake_clock(monkeypatch):
+    clock = _FakeClock()
+    monkeypatch.setattr(workday.time, 'monotonic', clock.monotonic)
+    monkeypatch.setattr(workday.time, 'sleep', clock.sleep)
+    monkeypatch.setattr(workday, '_last_request_at', 0.0)
+    monkeypatch.setattr(workday, '_last_tenant', None)
+    return clock
+
+
+def test_pace_first_call_and_same_tenant(monkeypatch):
+    clock = _install_fake_clock(monkeypatch)
+    workday._pace('philips')
+    assert clock.sleeps == []
+    clock.now += 0.2
+    workday._pace('philips')
+    assert len(clock.sleeps) == 1
+    assert clock.sleeps[0] == _pytest.approx(workday._MIN_INTERVAL - 0.2)
+
+
+def test_pace_tenant_switch_waits_out_cooldown(monkeypatch):
+    clock = _install_fake_clock(monkeypatch)
+    workday._pace('philips')
+    clock.now += 10.0
+    workday._pace('unilever')
+    assert clock.sleeps == [_pytest.approx(workday._TENANT_COOLDOWN - 10.0)]
+    # Once the cooldown has elapsed, a further switch is free.
+    clock.now += workday._TENANT_COOLDOWN + 5.0
+    workday._pace('darktrace')
+    assert len(clock.sleeps) == 1

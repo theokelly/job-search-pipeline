@@ -13,6 +13,7 @@ Job details (full description) come from:
 `workday_board` in theo.yaml is "host/site", e.g.
 "philips.wd3.myworkdayjobs.com/jobs-and-careers".
 """
+import threading
 import time
 
 import httpx
@@ -45,16 +46,35 @@ _HEADERS = {
 # backoff ladder whose cumulative wait spans the penalty window.
 _RETRY_DELAYS = (5.0, 20.0, 45.0)
 _MIN_INTERVAL = 1.0
+# The wd3 rate budget appears to be shared across tenants: in back-to-back
+# full discovery runs (2026-12-02), whichever tenant ran last in the
+# sequence was the one that exhausted its retries while the earlier
+# tenants passed. A cooldown on tenant switch lets the budget recover.
+_TENANT_COOLDOWN = 75.0
 _last_request_at = 0.0
+_last_tenant: str | None = None
+_pace_lock = threading.Lock()
 
 
-def _pace() -> None:
-    """Keep at least _MIN_INTERVAL seconds between Workday requests."""
-    global _last_request_at
-    wait = _MIN_INTERVAL - (time.monotonic() - _last_request_at)
-    if wait > 0:
-        time.sleep(wait)
-    _last_request_at = time.monotonic()
+def _pace(tenant: str | None = None) -> None:
+    """Keep at least _MIN_INTERVAL seconds between Workday requests.
+
+    On a tenant switch, hold out _TENANT_COOLDOWN since the previous
+    tenant's last request instead. The lock is held across the sleep so
+    concurrent fetches (discovery runs boards in parallel threads) cannot
+    slip requests past each other's pacing.
+    """
+    global _last_request_at, _last_tenant
+    with _pace_lock:
+        elapsed = time.monotonic() - _last_request_at
+        wait = _MIN_INTERVAL - elapsed
+        if tenant is not None and _last_tenant is not None and tenant != _last_tenant:
+            wait = max(wait, _TENANT_COOLDOWN - elapsed)
+        if wait > 0:
+            time.sleep(wait)
+        _last_request_at = time.monotonic()
+        if tenant is not None:
+            _last_tenant = tenant
 
 
 def _with_429_retry(call):
@@ -95,7 +115,7 @@ def _list_postings(host: str, tenant: str, site: str, search_text: str) -> list[
     limit = 20
     while True:
         def _post():
-            _pace()
+            _pace(tenant)
             r = httpx.post(
                 url,
                 json={"searchText": search_text, "appliedFacets": {},
@@ -121,7 +141,7 @@ def _fetch_detail(host: str, tenant: str, site: str, external_path: str) -> dict
     url = f"https://{host}/wday/cxs/{tenant}/{site}{external_path}"
 
     def _get():
-        _pace()
+        _pace(tenant)
         r = httpx.get(url, headers=_HEADERS, timeout=20)
         r.raise_for_status()
         return r

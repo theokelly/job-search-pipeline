@@ -96,144 +96,12 @@ def run_discover(
         seen_urls.add(canon)
         return True
 
-    # LinkedIn guest API search (keyword-based, fetches full JDs)
-    if include_linkedin:
-        try:
-            from ..discovery.linkedin import fetch_jobs as li_fetch, TIMESPAN_WEEK
-            li_queries = profile.get("linkedin_search_queries", [])
-            if not li_queries:
-                echo("  [linkedin] no linkedin_search_queries in profile yaml; skipping")
-            else:
-                echo(f"  [linkedin] searching {len(li_queries)} queries...")
-                li_jobs = li_fetch(
-                    li_queries,
-                    pages_per_query=2,
-                    timespan=TIMESPAN_WEEK,
-                    known_ids=known_ids,
-                    refetch_jds=refetch_jds,
-                )
-                echo(f"  [linkedin] fetched {len(li_jobs)} jobs")
-                for job in li_jobs:
-                    counts["found"] += 1
-                    keep, reason = pre_filter(job, profile)
-                    if not keep:
-                        counts["skipped"] += 1
-                        results.append(("skip", job, reason))
-                    elif not _claim(job):
-                        counts["dupes"] += 1
-                        counts["skipped"] += 1
-                        results.append(("skip", job, "duplicate URL (cross-source)"))
-                    else:
-                        counts["passed"] += 1
-                        results.append(("keep", job, None))
-        except Exception as e:
-            _note_error("linkedin", e)
+    def _process(jobs, *, fanout: bool = False) -> None:
+        """Pre-filter, dedupe-claim and record one source's fetched jobs.
 
-    # Email alert ingestion (only when Gmail is configured)
-    if include_email:
-        try:
-            from ..discovery.email_alerts import fetch_alert_jobs
-            email_jobs = fetch_alert_jobs(
-                since_days=email_days,
-                known_ids=known_ids,
-                refetch_jds=refetch_jds,
-            )
-            echo(f"  [email] fetched {len(email_jobs)} alert jobs")
-            for job in email_jobs:
-                counts["found"] += 1
-                keep, reason = pre_filter(job, profile)
-                if not keep:
-                    counts["skipped"] += 1
-                    results.append(("skip", job, reason))
-                elif not _claim(job):
-                    counts["dupes"] += 1
-                    counts["skipped"] += 1
-                    results.append(("skip", job, "duplicate URL (cross-source)"))
-                else:
-                    counts["passed"] += 1
-                    results.append(("keep", job, None))
-        except EnvironmentError as e:
-            _note_error("email (skipped)", e)
-        except Exception as e:
-            _note_error("email", e)
-
-    # Search fan-out (job-first: ATS domains x title phrases, any company)
-    if include_fanout:
-        try:
-            from ..discovery.fanout import fetch_jobs as fanout_fetch
-
-            echo("  [fanout] searching ATS domains for profile title phrases...")
-            fo_jobs, fo_stats = fanout_fetch(profile, known_urls=seen_urls)
-            echo(
-                f"  [fanout] {fo_stats['queries']} queries, {fo_stats['results']} results, "
-                f"{fo_stats['candidates']} candidates, {fo_stats['gated_out']} gated out, "
-                f"{fo_stats['known_skipped']} already known, {fo_stats['dead_skipped']} known dead, "
-                f"fetched {fo_stats['fetched']}, {fo_stats['gone']} no longer live, "
-                f"{fo_stats['extract_failed']} extraction failures"
-            )
-            for err in fo_stats.get("errors", []):
-                _note_error("fanout", RuntimeError(err))
-            for job in fo_jobs:
-                counts["found"] += 1
-                keep, reason = pre_filter(job, profile)
-                if not keep:
-                    counts["skipped"] += 1
-                    results.append(("skip", job, reason))
-                elif not _claim(job):
-                    counts["dupes"] += 1
-                    counts["skipped"] += 1
-                    results.append(("skip", job, "duplicate URL (cross-source)"))
-                else:
-                    counts["passed"] += 1
-                    results.append(("keep", job, None))
-                    fanout_kept.append(job)
-        except EnvironmentError as e:
-            _note_error("fanout (skipped)", e)
-        except Exception as e:
-            _note_error("fanout", e)
-
-    total_boards = sum(
-        1 for c in companies
-        if c.get("greenhouse_token") or c.get("lever_slug")
-        or c.get("ashby_board") or c.get("workday_board")
-    )
-    if total_boards:
-        echo(f"  [boards] fetching {total_boards} ATS boards...")
-    board_i = 0
-    for company in companies:
-        name = company.get("name", "")
-        gh_token = company.get("greenhouse_token")
-        lever_slug = company.get("lever_slug")
-        ashby_board = company.get("ashby_board")
-        workday_board = company.get("workday_board")
-
-        if not gh_token and not lever_slug and not ashby_board and not workday_board:
-            continue
-        board_i += 1
-
-        jobs = []
-        if gh_token:
-            try:
-                jobs += gh_fetch(name, gh_token)
-            except Exception as e:
-                _note_error(f"greenhouse {name}", e)
-        if lever_slug:
-            try:
-                jobs += lever_fetch(name, lever_slug)
-            except Exception as e:
-                _note_error(f"lever {name}", e)
-        if ashby_board:
-            try:
-                jobs += ashby_fetch(name, ashby_board)
-            except Exception as e:
-                _note_error(f"ashby {name}", e)
-        if workday_board:
-            try:
-                jobs += wd_fetch(name, workday_board)
-            except Exception as e:
-                _note_error(f"workday {name}", e)
-
-        echo(f"  [boards] {board_i}/{total_boards} {name}: {len(jobs)} jobs")
+        Main thread only, in the historical source order, so claim
+        attribution and result ordering match the serial version.
+        """
         for job in jobs:
             counts["found"] += 1
             keep, reason = pre_filter(job, profile)
@@ -246,9 +114,144 @@ def run_discover(
                 counts["skipped"] += 1
                 results.append(("skip", job, "duplicate URL (cross-source)"))
                 continue
-
             counts["passed"] += 1
             results.append(("keep", job, None))
+            if fanout:
+                fanout_kept.append(job)
+
+    def _fetch_board(company) -> tuple[list, list]:
+        """Fetch one company's ATS boards (worker thread: HTTP only).
+
+        Errors are captured, not noted: the caller replays them through
+        _note_error on the main thread, in profile order.
+        """
+        name = company.get("name", "")
+        jobs: list = []
+        errors: list = []
+        gh_token = company.get("greenhouse_token")
+        lever_slug = company.get("lever_slug")
+        ashby_board = company.get("ashby_board")
+        workday_board = company.get("workday_board")
+        if gh_token:
+            try:
+                jobs += gh_fetch(name, gh_token)
+            except Exception as e:
+                errors.append((f"greenhouse {name}", e))
+        if lever_slug:
+            try:
+                jobs += lever_fetch(name, lever_slug)
+            except Exception as e:
+                errors.append((f"lever {name}", e))
+        if ashby_board:
+            try:
+                jobs += ashby_fetch(name, ashby_board)
+            except Exception as e:
+                errors.append((f"ashby {name}", e))
+        if workday_board:
+            try:
+                jobs += wd_fetch(name, workday_board)
+            except Exception as e:
+                errors.append((f"workday {name}", e))
+        return jobs, errors
+
+    board_companies = [
+        c for c in companies
+        if c.get("greenhouse_token") or c.get("lever_slug")
+        or c.get("ashby_board") or c.get("workday_board")
+    ]
+    total_boards = len(board_companies)
+
+    # Fetch phase: every source's HTTP work runs concurrently in threads;
+    # the processing below stays serial and in the historical order. The
+    # Workday pacer is process-global, so the wd3 tenants still serialize
+    # their request starts (plus the inter-tenant cooldown) while the
+    # other boards proceed around them.
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        li_future = None
+        li_queries = profile.get("linkedin_search_queries", [])
+        if include_linkedin and li_queries:
+            from ..discovery.linkedin import fetch_jobs as li_fetch, TIMESPAN_WEEK
+
+            li_future = pool.submit(
+                li_fetch,
+                li_queries,
+                pages_per_query=2,
+                timespan=TIMESPAN_WEEK,
+                known_ids=known_ids,
+                refetch_jds=refetch_jds,
+            )
+        email_future = None
+        if include_email:
+            from ..discovery.email_alerts import fetch_alert_jobs
+
+            email_future = pool.submit(
+                fetch_alert_jobs,
+                since_days=email_days,
+                known_ids=known_ids,
+                refetch_jds=refetch_jds,
+            )
+        fanout_future = None
+        if include_fanout:
+            from ..discovery.fanout import fetch_jobs as fanout_fetch
+
+            fanout_future = pool.submit(fanout_fetch, profile, known_urls=seen_urls)
+        board_futures = [pool.submit(_fetch_board, c) for c in board_companies]
+
+        # LinkedIn guest API search (keyword-based, fetches full JDs)
+        if include_linkedin:
+            if not li_queries:
+                echo("  [linkedin] no linkedin_search_queries in profile yaml; skipping")
+            else:
+                echo(f"  [linkedin] searching {len(li_queries)} queries...")
+                try:
+                    li_jobs = li_future.result()
+                    echo(f"  [linkedin] fetched {len(li_jobs)} jobs")
+                    _process(li_jobs)
+                except Exception as e:
+                    _note_error("linkedin", e)
+
+        # Email alert ingestion (only when Gmail is configured)
+        if include_email:
+            try:
+                email_jobs = email_future.result()
+                echo(f"  [email] fetched {len(email_jobs)} alert jobs")
+                _process(email_jobs)
+            except EnvironmentError as e:
+                _note_error("email (skipped)", e)
+            except Exception as e:
+                _note_error("email", e)
+
+        # Search fan-out (job-first: ATS domains x title phrases, any company)
+        if include_fanout:
+            try:
+                echo("  [fanout] searching ATS domains for profile title phrases...")
+                fo_jobs, fo_stats = fanout_future.result()
+                echo(
+                    f"  [fanout] {fo_stats['queries']} queries, {fo_stats['results']} results, "
+                    f"{fo_stats['candidates']} candidates, {fo_stats['gated_out']} gated out, "
+                    f"{fo_stats['known_skipped']} already known, {fo_stats['dead_skipped']} known dead, "
+                    f"fetched {fo_stats['fetched']}, {fo_stats['gone']} no longer live, "
+                    f"{fo_stats['extract_failed']} extraction failures"
+                )
+                for err in fo_stats.get("errors", []):
+                    _note_error("fanout", RuntimeError(err))
+                _process(fo_jobs, fanout=True)
+            except EnvironmentError as e:
+                _note_error("fanout (skipped)", e)
+            except Exception as e:
+                _note_error("fanout", e)
+
+        if total_boards:
+            echo(f"  [boards] fetching {total_boards} ATS boards...")
+        for board_i, future in enumerate(board_futures, start=1):
+            jobs, errors = future.result()
+            for context, e in errors:
+                _note_error(context, e)
+            name = board_companies[board_i - 1].get("name", "")
+            echo(f"  [boards] {board_i}/{total_boards} {name}: {len(jobs)} jobs")
+            _process(jobs)
 
     # Auto-promotion suggestions (suggest-only: the profile is never edited
     # by a run). A kept fan-out role from an unlisted company is evidence
