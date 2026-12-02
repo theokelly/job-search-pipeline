@@ -13,6 +13,8 @@ Job details (full description) come from:
 `workday_board` in theo.yaml is "host/site", e.g.
 "philips.wd3.myworkdayjobs.com/jobs-and-careers".
 """
+import time
+
 import httpx
 from ..db import Job
 from .normalizer import normalize_workday
@@ -34,6 +36,48 @@ _HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
 }
 
+# Workday's CXS API rate-limits bursts: the tracked tenants share one
+# host (wd3) and a discovery run queries them back-to-back, which drew
+# 429s on the very first list call of every run (Nov 2026). Measured on
+# the Philips tenant (2026-12-02): ~10 rapid requests trip the limit,
+# the penalty lasts ~45s, and the 429 carries no Retry-After header.
+# So: pace requests at least _MIN_INTERVAL apart, and retry 429s on a
+# backoff ladder whose cumulative wait spans the penalty window.
+_RETRY_DELAYS = (5.0, 20.0, 45.0)
+_MIN_INTERVAL = 1.0
+_last_request_at = 0.0
+
+
+def _pace() -> None:
+    """Keep at least _MIN_INTERVAL seconds between Workday requests."""
+    global _last_request_at
+    wait = _MIN_INTERVAL - (time.monotonic() - _last_request_at)
+    if wait > 0:
+        time.sleep(wait)
+    _last_request_at = time.monotonic()
+
+
+def _with_429_retry(call):
+    """Run an httpx call, retrying 429 responses with backoff.
+
+    Any other error — and a 429 that outlasts the retries — propagates
+    unchanged, so a genuinely dead board still surfaces as a source error.
+    """
+    for attempt in range(len(_RETRY_DELAYS) + 1):
+        try:
+            return call()
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code != 429 or attempt == len(_RETRY_DELAYS):
+                raise
+            delay = _RETRY_DELAYS[attempt]
+            retry_after = e.response.headers.get("Retry-After")
+            if retry_after:
+                try:
+                    delay = float(retry_after)
+                except ValueError:
+                    pass
+            time.sleep(min(delay, 60.0))
+
 
 def _split_board(workday_board: str) -> tuple[str, str, str]:
     """Split "host/site" into (host, tenant, site). Tenant is the first
@@ -50,14 +94,18 @@ def _list_postings(host: str, tenant: str, site: str, search_text: str) -> list[
     # Page size 20: some tenants (e.g. Philips) reject larger limits with 400.
     limit = 20
     while True:
-        resp = httpx.post(
-            url,
-            json={"searchText": search_text, "appliedFacets": {},
-                  "limit": limit, "offset": offset},
-            headers=_HEADERS,
-            timeout=20,
-        )
-        resp.raise_for_status()
+        def _post():
+            _pace()
+            r = httpx.post(
+                url,
+                json={"searchText": search_text, "appliedFacets": {},
+                      "limit": limit, "offset": offset},
+                headers=_HEADERS,
+                timeout=20,
+            )
+            r.raise_for_status()
+            return r
+        resp = _with_429_retry(_post)
         data = resp.json()
         batch = data.get("jobPostings", [])
         if not batch:
@@ -71,8 +119,13 @@ def _list_postings(host: str, tenant: str, site: str, search_text: str) -> list[
 
 def _fetch_detail(host: str, tenant: str, site: str, external_path: str) -> dict:
     url = f"https://{host}/wday/cxs/{tenant}/{site}{external_path}"
-    resp = httpx.get(url, headers=_HEADERS, timeout=20)
-    resp.raise_for_status()
+
+    def _get():
+        _pace()
+        r = httpx.get(url, headers=_HEADERS, timeout=20)
+        r.raise_for_status()
+        return r
+    resp = _with_429_retry(_get)
     return resp.json()
 
 

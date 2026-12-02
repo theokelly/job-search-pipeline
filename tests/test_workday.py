@@ -79,3 +79,54 @@ def test_fetch_jobs_unions_queries_and_dedupes(monkeypatch):
     assert len(calls["gets"]) == 1
     assert jobs[0].source == "workday_api"
     assert any("wday/cxs/philips/jobs-and-careers/jobs" in u for u, _ in calls["posts"])
+
+
+# --- 429 retry -------------------------------------------------------------
+
+import httpx as _httpx
+import pytest as _pytest
+
+
+class _Resp429:
+    def raise_for_status(self):
+        req = _httpx.Request("POST", "https://x.wday/jobs")
+        resp = _httpx.Response(429, headers={"Retry-After": "0"}, request=req)
+        raise _httpx.HTTPStatusError("429", request=req, response=resp)
+
+    def json(self):
+        return {}
+
+
+def test_list_postings_retries_429_then_succeeds(monkeypatch):
+    attempts = {"n": 0}
+
+    class OkResp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"total": 1, "jobPostings": [POSTING]}
+
+    def flaky_post(url, json=None, headers=None, timeout=None):
+        attempts["n"] += 1
+        return _Resp429() if attempts["n"] < 3 else OkResp()
+
+    monkeypatch.setattr(workday.httpx, "post", flaky_post)
+    monkeypatch.setattr(workday.time, "sleep", lambda _: None)
+    postings = workday._list_postings("h", "t", "s", "data")
+    assert attempts["n"] == 3
+    assert postings == [POSTING]
+
+
+def test_list_postings_gives_up_after_retries(monkeypatch):
+    attempts = {"n": 0}
+
+    def always_429(url, json=None, headers=None, timeout=None):
+        attempts["n"] += 1
+        return _Resp429()
+
+    monkeypatch.setattr(workday.httpx, "post", always_429)
+    monkeypatch.setattr(workday.time, "sleep", lambda _: None)
+    with _pytest.raises(_httpx.HTTPStatusError):
+        workday._list_postings("h", "t", "s", "data")
+    assert attempts["n"] == len(workday._RETRY_DELAYS) + 1
