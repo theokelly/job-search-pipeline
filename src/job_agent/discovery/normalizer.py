@@ -125,3 +125,126 @@ def normalize_fanout(extracted: dict) -> Job:
         last_seen=now,
         status="active",
     )
+
+
+def normalize_recruitee(company: str, raw: dict) -> Job:
+    title = raw.get("title", "")
+    # The structured city/country fields beat the display `location`
+    # string, which reads e.g. "Remote job" for remote offers.
+    parts = [raw.get("city", "") or "", raw.get("country", "") or ""]
+    location = ", ".join(p for p in parts if p) or raw.get("location", "") or ""
+    if raw.get("remote") and "remote" not in location.lower():
+        location = f"{location} (Remote)".strip()
+    url = raw.get("careers_url", "")
+    description = raw.get("description", "") or ""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    return Job(
+        id=job_id(company, title, location),
+        source="recruitee_api",
+        company=company,
+        title=title,
+        location=location,
+        url=url,
+        description_raw=description,
+        first_seen=now,
+        last_seen=now,
+        status="active",
+    )
+
+
+def normalize_teamtailor(company: str, raw: dict) -> Job:
+    title = raw.get("title", "")
+    posting = raw.get("_jobposting") or {}
+    location = ""
+    places = posting.get("jobLocation") or []
+    if places and isinstance(places[0], dict):
+        addr = places[0].get("address") or {}
+        parts = [addr.get("addressLocality", "") or "", addr.get("addressCountry", "") or ""]
+        location = ", ".join(p for p in parts if p)
+    if posting.get("jobLocationType") == "TELECOMMUTE" and "remote" not in location.lower():
+        location = f"{location} (Remote)".strip()
+    url = raw.get("url", "")
+    description = raw.get("content_html", "") or posting.get("description", "") or ""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    return Job(
+        id=job_id(company, title, location),
+        source="teamtailor_api",
+        company=company,
+        title=title,
+        location=location,
+        url=url,
+        description_raw=description,
+        first_seen=now,
+        last_seen=now,
+        status="active",
+    )
+
+
+def normalize_workable(company: str, raw: dict) -> Job:
+    title = raw.get("title", "")
+    places = []
+    for loc in raw.get("locations") or []:
+        if isinstance(loc, dict):
+            parts = [loc.get("city", "") or "", loc.get("country", "") or ""]
+            place = ", ".join(p for p in parts if p)
+            if place:
+                places.append(place)
+    if not places:
+        parts = [raw.get("city", "") or "", raw.get("country", "") or ""]
+        place = ", ".join(p for p in parts if p)
+        if place:
+            places.append(place)
+    location = "; ".join(places)
+    if raw.get("telecommuting") and "remote" not in location.lower():
+        location = f"{location} (Remote)".strip()
+    url = raw.get("url", "")
+    description = raw.get("description", "") or ""
+    requirements = raw.get("requirements", "") or ""
+    if requirements:
+        description = f"{description}\n{requirements}" if description else requirements
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    return Job(
+        id=job_id(company, title, location),
+        source="workable_api",
+        company=company,
+        title=title,
+        location=location,
+        url=url,
+        description_raw=description,
+        first_seen=now,
+        last_seen=now,
+        status="active",
+    )
+
+
+def normalize_smartrecruiters(company: str, company_id: str, raw: dict, detail: dict) -> Job:
+    title = raw.get("name", "")
+    loc = raw.get("location") if isinstance(raw.get("location"), dict) else {}
+    # fullLocation reads e.g. "Tallinn, , Estonia" when the region is
+    # empty; collapse the doubled separator.
+    location = (loc.get("fullLocation", "") or "").replace(", ,", ",").strip(", ")
+    if not location:
+        location = loc.get("city", "") or ""
+    if loc.get("remote") and "remote" not in location.lower():
+        location = f"{location} (Remote)".strip()
+    posting_id = raw.get("id", "")
+    url = f"https://jobs.smartrecruiters.com/{company_id}/{posting_id}" if posting_id else ""
+    sections = ((detail or {}).get("jobAd") or {}).get("sections") or {}
+    description = "\n".join(
+        sections[key].get("text", "")
+        for key in ("jobDescription", "qualifications", "additionalInformation")
+        if isinstance(sections.get(key), dict) and sections[key].get("text")
+    )
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    return Job(
+        id=job_id(company, title, location),
+        source="smartrecruiters_api",
+        company=company,
+        title=title,
+        location=location,
+        url=url,
+        description_raw=description,
+        first_seen=now,
+        last_seen=now,
+        status="active",
+    )

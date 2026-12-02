@@ -1,9 +1,10 @@
 """Discovery stage: fetch new postings from all sources, pre-filter, upsert.
 
 Sources: LinkedIn guest API, Gmail alert ingestion, Greenhouse + Lever +
-Ashby + Workday ATS APIs, and search fan-out (job-first, any company, via
---fanout). Rule-based pre-filter runs before anything is saved; JD backfill
-fills in descriptions for LinkedIn jobs missing them.
+Ashby + Workday + Recruitee + Teamtailor + Workable + SmartRecruiters ATS
+APIs, and search fan-out (job-first, any company, via --fanout).
+Rule-based pre-filter runs before anything is saved; JD backfill fills in
+descriptions for LinkedIn jobs missing them.
 
 Imports inside functions are lazy so that `job-agent --help` and
 short-running commands don't pay the full import cost.
@@ -40,6 +41,10 @@ def run_discover(
     from ..discovery.lever import fetch_jobs as lever_fetch
     from ..discovery.ashby import fetch_jobs as ashby_fetch
     from ..discovery.workday import fetch_jobs as wd_fetch
+    from ..discovery.recruitee import fetch_jobs as recruitee_fetch
+    from ..discovery.teamtailor import fetch_jobs as teamtailor_fetch
+    from ..discovery.workable import fetch_jobs as workable_fetch
+    from ..discovery.smartrecruiters import fetch_jobs as sr_fetch
     from ..filter import pre_filter
     from sqlmodel import select as sql_select
 
@@ -132,6 +137,10 @@ def run_discover(
         lever_slug = company.get("lever_slug")
         ashby_board = company.get("ashby_board")
         workday_board = company.get("workday_board")
+        recruitee_company = company.get("recruitee_company")
+        teamtailor_site = company.get("teamtailor_site")
+        workable_token = company.get("workable_token")
+        smartrecruiters_company = company.get("smartrecruiters_company")
         if gh_token:
             try:
                 jobs += gh_fetch(name, gh_token)
@@ -152,12 +161,34 @@ def run_discover(
                 jobs += wd_fetch(name, workday_board)
             except Exception as e:
                 errors.append((f"workday {name}", e))
+        if recruitee_company:
+            try:
+                jobs += recruitee_fetch(name, recruitee_company)
+            except Exception as e:
+                errors.append((f"recruitee {name}", e))
+        if teamtailor_site:
+            try:
+                jobs += teamtailor_fetch(name, teamtailor_site)
+            except Exception as e:
+                errors.append((f"teamtailor {name}", e))
+        if workable_token:
+            try:
+                jobs += workable_fetch(name, workable_token)
+            except Exception as e:
+                errors.append((f"workable {name}", e))
+        if smartrecruiters_company:
+            try:
+                jobs += sr_fetch(name, smartrecruiters_company)
+            except Exception as e:
+                errors.append((f"smartrecruiters {name}", e))
         return jobs, errors
 
     board_companies = [
         c for c in companies
         if c.get("greenhouse_token") or c.get("lever_slug")
         or c.get("ashby_board") or c.get("workday_board")
+        or c.get("recruitee_company") or c.get("teamtailor_site")
+        or c.get("workable_token") or c.get("smartrecruiters_company")
     ]
     total_boards = len(board_companies)
 

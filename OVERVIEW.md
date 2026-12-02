@@ -393,7 +393,7 @@ Only `active` jobs flow through scoring, generation, and the UI.
 |---|---|
 | `src/job_agent/pipeline.py` | Re-export shim over `stages/`, the shared stage entry points. |
 | `src/job_agent/stages/` | Stage implementations: discover, ingest, housekeeping, score (split into prescreen filter, planning, and batch modules), generate, single-job. |
-| `src/job_agent/discovery/` | One module per source (LinkedIn, Greenhouse, Lever, Ashby, Workday, email alerts, fanout sweep, single-URL fetch, manual). |
+| `src/job_agent/discovery/` | One module per source (LinkedIn, Greenhouse, Lever, Ashby, Workday, Recruitee, Teamtailor, Workable, SmartRecruiters, email alerts, fanout sweep, single-URL fetch, manual). |
 | `src/job_agent/filter.py` | The free rule-based pre-filter. |
 | `src/job_agent/clustering.py` | Cluster-key derivation and canonical selection. |
 | `src/job_agent/scoring/` | Prescreen (Haiku) + score (Sonnet) prompts and logic. |

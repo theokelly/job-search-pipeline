@@ -154,3 +154,14 @@ def test_fanout_url_claim_dedupes_board_copy(engine, monkeypatch):
     assert counts["passed"] == 1 and counts["dupes"] == 1
     with Session(engine) as s:
         assert {j.id for j in s.exec(select(Job)).all()} == {"f1"}
+
+
+def test_new_platform_board_is_fetched(engine, monkeypatch):
+    _profile(monkeypatch, [{"name": "Gamma", "recruitee_company": "gamma"}])
+    monkeypatch.setattr(
+        "job_agent.discovery.recruitee.fetch_jobs",
+        lambda name, sub: [_job("r1", company="Gamma", source="recruitee_api")])
+    counts, _ = discover.run_discover(echo=ECHO)
+    assert counts["errors"] == 0 and counts["new"] == 1
+    with Session(engine) as s:
+        assert {j.id for j in s.exec(select(Job)).all()} == {"r1"}
