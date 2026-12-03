@@ -564,8 +564,10 @@ def render_job_detail(job_id: str):
 
     st.markdown("---")
 
-    # Posting lifecycle (Job.status) — manual close / reopen. Not sticky:
-    # discovery revives the posting if it is re-seen (postings reopen).
+    # Posting lifecycle (Job.status) — manual close / reopen / out of scope.
+    # Close and reopen are not sticky: discovery revives the posting if it is
+    # re-seen (postings reopen). Out of scope is sticky: a deliberate hide
+    # that discovery must not revive.
     pcol1, pcol2 = st.columns([2, 1])
     with pcol1:
         st.markdown(f"**Posting:** {POSTING_STATUS_LABELS.get(job.status, job.status)}")
@@ -577,6 +579,10 @@ def render_job_detail(job_id: str):
         else:
             if st.button("↻ Reopen (mark active)", key="posting_reopen", width="stretch"):
                 set_posting_status_now(job_id, "active")
+                st.rerun()
+        if job.status != "out_of_scope":
+            if st.button("⊘ Mark out of scope", key="posting_oos", width="stretch"):
+                set_posting_status_now(job_id, "out_of_scope")
                 st.rerun()
 
     st.markdown("---")
