@@ -91,7 +91,7 @@ POSTING_STATUSES = ("active", "closed", "expired", "out_of_scope")
 def mark_posting_status(job_id: str, status: str) -> list[str]:
     """Set Job.status for a job AND every sibling in its cluster.
 
-    Backs the Streamlit UI's Mark-closed / Reopen buttons. Siblings are the
+    Backs the Streamlit UI's Mark-closed / Mark-out-of-scope / Reopen buttons. Siblings are the
     same posting on other boards or geographies, so the lifecycle state
     stays consistent across them (same reasoning as app_status in the UI).
     Deliberately NOT sticky: upsert_job still revives the posting if
