@@ -55,7 +55,7 @@ The pipeline is a cost-descending funnel: each stage is more expensive per job t
  └──────────────────────────────┘
 ```
 
-Rendered diagrams of the whole system are in [OVERVIEW.md](OVERVIEW.md): the [funnel in detail](OVERVIEW.md#the-funnel), [system architecture](OVERVIEW.md#system-architecture), a [component diagram](OVERVIEW.md#component-view), the [data model](OVERVIEW.md#data-model-sqlite), and a [scheduled-run sequence](OVERVIEW.md#one-scheduled-run). Mermaid sources are in the repo root: `flow.mmd`, `architecture.mmd`, `components.mmd`, `data-model.mmd`, `sequence.mmd`.
+Rendered diagrams of the whole system are in [OVERVIEW.md](OVERVIEW.md): the [funnel in detail](OVERVIEW.md#the-funnel), [system architecture](OVERVIEW.md#system-architecture), a [component diagram](OVERVIEW.md#component-view), the [data model](OVERVIEW.md#data-model-sqlite), and a [scheduled-run sequence](OVERVIEW.md#one-scheduled-run).
 
 ## How it works
 

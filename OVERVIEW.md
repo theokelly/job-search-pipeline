@@ -409,5 +409,5 @@ Only `active` jobs flow through scoring, generation, and the UI.
 | `app/streamlit_app.py` | The Streamlit operator console (Jobs / Add Job / Stats). |
 | `profile/` | The person's config, rubric, and source documents (gitignored). |
 | `outputs/` | Generated application materials (gitignored). |
-| `flow.mmd` / `architecture.mmd` / `components.mmd` / `data-model.mmd` / `sequence.mmd` | The Mermaid diagram sources. Copies are embedded in this file only; the README links to them. `tests/test_docs_diagrams.py` keeps the OVERVIEW copies in sync and asserts the README embeds none. |
+| Diagrams | The five Mermaid diagrams are embedded in this file and live nowhere else; the README links to them instead of embedding copies. `tests/test_docs_diagrams.py` asserts the README stays embed-free. |
 ```
