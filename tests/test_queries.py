@@ -4,7 +4,8 @@ Fixture DB in tmp (pattern from test_single.py): monkeypatch the
 module's init_db/get_session so the loaders hit an in-memory-ish
 sqlite file, never the real data/jobs.sqlite.
 """
-from datetime import datetime
+import json
+from datetime import datetime, timezone
 
 import pytest
 from sqlmodel import SQLModel, Session, create_engine
@@ -138,3 +139,44 @@ def test_load_job_detail_returns_latest_score_and_parts(engine):
 
     job2, sc2, meta2, app2, _ = queries.load_job_detail("nope")
     assert job2 is None and sc2 is None and meta2 is None and app2 is None
+
+
+def test_load_last_pipeline_run_uses_terminal_stage_completion(tmp_path):
+    log_path = tmp_path / "runs.log"
+    records = [
+        {
+            "stage": "score",
+            "started_at": "2026-12-03T06:00:00+00:00",
+            "duration_s": 60,
+            "status": "ok",
+        },
+        {
+            "stage": "generate",
+            "started_at": "2026-12-04T07:10:00+00:00",
+            "duration_s": 0,
+            "status": "ok",
+        },
+        {
+            "stage": "score",
+            "started_at": "2026-12-04T07:11:00+00:00",
+            "duration_s": 60,
+            "status": "error",
+        },
+        {
+            "stage": "score",
+            "started_at": "2026-12-04T07:07:17+00:00",
+            "duration_s": 83,
+            "status": "ok",
+        },
+    ]
+    log_path.write_text(
+        "\n".join(json.dumps(record) for record in records) + "\nnot json\n"
+    )
+
+    assert queries.load_last_pipeline_run(log_path) == datetime(
+        2026, 12, 4, 7, 8, 40, tzinfo=timezone.utc
+    )
+
+
+def test_load_last_pipeline_run_missing_log(tmp_path):
+    assert queries.load_last_pipeline_run(tmp_path / "missing.log") is None

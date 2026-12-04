@@ -1,11 +1,13 @@
 """Read models for the Streamlit UI (moved from app/streamlit_app.py, Phase F).
 
-Pure query functions over the DB — no streamlit imports, so they are
-unit-testable against a fixture database (tests/test_queries.py). The
-app wraps them in st.cache_data; caching is a view concern and stays
-in the view module.
+Pure query functions over the DB and run log — no streamlit imports, so
+they are unit-testable against fixtures (tests/test_queries.py). The app
+wraps them in st.cache_data; caching is a view concern and stays in the
+view module.
 """
-from datetime import datetime
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pandas as pd
 from sqlmodel import select
@@ -27,6 +29,49 @@ SOURCE_LABELS = {
     "indeed": "Indeed",
     "glassdoor": "Glassdoor",
 }
+
+RUN_LOG_PATH = Path("data/runs.log")
+_PIPELINE_COMPLETION_STAGES = {"pipeline", "score"}
+
+
+def load_last_pipeline_run(run_log_path=RUN_LOG_PATH):
+    """Return when the latest pipeline run completed, or None if unrecorded.
+
+    Stage invocations are appended to ``data/runs.log`` when they finish.
+    Scoring is the terminal stage of ``job-agent run``, so a successful score
+    record marks the completion of a run. On-demand generation is separate
+    and is ignored. An aggregate ``pipeline`` record, if one is ever written,
+    is accepted as well.
+    """
+    try:
+        lines = Path(run_log_path).read_text().splitlines()
+    except OSError:
+        return None
+
+    latest = None
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(record, dict):
+            continue
+        if record.get("status") != "ok":
+            continue
+        if record.get("stage") not in _PIPELINE_COMPLETION_STAGES:
+            continue
+        try:
+            started = datetime.fromisoformat(record["started_at"])
+            duration = float(record.get("duration_s") or 0)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if started.tzinfo is None:
+            started = started.replace(tzinfo=timezone.utc)
+        completed = started + timedelta(seconds=duration)
+        if latest is None or completed > latest:
+            latest = completed
+
+    return latest.astimezone(timezone.utc) if latest is not None else None
 
 
 def load_stats_timeseries():

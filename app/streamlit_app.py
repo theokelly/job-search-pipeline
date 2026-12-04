@@ -8,6 +8,7 @@ import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import altair as alt
 import pandas as pd
@@ -165,6 +166,9 @@ load_stats_timeseries = st.cache_data(ttl=30)(_queries.load_stats_timeseries)
 load_job_detail = st.cache_data(ttl=30)(_queries.load_job_detail)
 
 
+load_last_pipeline_run = st.cache_data(ttl=30)(_queries.load_last_pipeline_run)
+
+
 def save_job_fields(job_id: str, company: str, title: str, location: str):
     _mutations.save_job_fields(job_id, company, title, location)
     st.cache_data.clear()
@@ -299,6 +303,15 @@ def checkbox_multiselect(label, options, state_key, *, format_func=None):
 def render_sidebar(df: pd.DataFrame):
     with st.sidebar:
         st.title("🎯 Job Pipeline")
+        last_run = load_last_pipeline_run()
+        if last_run is not None:
+            last_run_local = last_run.astimezone(ZoneInfo("Europe/Amsterdam"))
+            st.caption(
+                "Last run: "
+                + last_run_local.strftime("%a %d %b %Y, %H:%M %Z")
+            )
+        else:
+            st.caption("Last run: not recorded")
         st.markdown("---")
 
         # Navigation
