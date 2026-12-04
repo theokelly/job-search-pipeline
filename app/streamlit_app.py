@@ -136,12 +136,13 @@ def _init_state():
         "selected_job_id": None,
         "filter_tiers": [],
         "filter_statuses": [],
+        "filter_posting_statuses": [],
         "filter_sources": [],
         "filter_cities": [],
         "search_text": "",
         "filter_since": "all",   # all | today | week | custom
         "filter_since_date": None,
-        "include_inactive": False,  # also load closed/expired postings
+        "include_inactive": False,  # also load closed/expired/out-of-scope postings
 
         # Add-Job page state
         "add_fetched": None,        # dict from fetch_from_url, or None before fetch
@@ -355,10 +356,21 @@ def render_sidebar(df: pd.DataFrame):
             )
 
             st.session_state.include_inactive = st.checkbox(
-                "Include closed / expired postings",
+                "Include closed / expired / out of scope postings",
                 value=st.session_state.include_inactive,
-                help="Also show postings that have come down. Useful for jobs you already applied to.",
+                help="Also show postings that have come down and postings you deliberately marked out of scope.",
             )
+
+            if st.session_state.include_inactive:
+                posting_statuses = [
+                    status
+                    for status in ("active", "closed", "expired", "out_of_scope")
+                    if status in set(df["posting_status"].dropna())
+                ]
+                checkbox_multiselect(
+                    "Posting status", posting_statuses, "filter_posting_statuses",
+                    format_func=lambda s: POSTING_STATUS_LABELS.get(s, s),
+                )
 
             # "New since" filter — supports daily-incremental workflow
             since_options = ["all", "today", "week", "custom"]
@@ -379,6 +391,7 @@ def render_sidebar(df: pd.DataFrame):
             if any([
                 st.session_state.filter_tiers,
                 st.session_state.filter_statuses,
+                st.session_state.include_inactive and st.session_state.filter_posting_statuses,
                 st.session_state.filter_sources,
                 st.session_state.filter_cities,
                 st.session_state.search_text,
@@ -389,7 +402,7 @@ def render_sidebar(df: pd.DataFrame):
                     # widgets already ran this pass), so queue the reset via
                     # each filter's __pending slot; checkbox_multiselect
                     # applies it at the top of the next run.
-                    for _fk in ("filter_tiers", "filter_statuses", "filter_sources", "filter_cities"):
+                    for _fk in ("filter_tiers", "filter_statuses", "filter_posting_statuses", "filter_sources", "filter_cities"):
                         st.session_state[f"{_fk}__pending"] = []
                         st.session_state[_fk] = []
                     st.session_state.search_text = ""
@@ -412,6 +425,8 @@ def apply_filters(df: pd.DataFrame) -> pd.DataFrame:
         if include_none:
             mask = mask | df["app_status"].isna()
         df = df[mask]
+    if st.session_state.include_inactive and st.session_state.filter_posting_statuses:
+        df = df[df["posting_status"].isin(st.session_state.filter_posting_statuses)]
     if st.session_state.filter_sources:
         df = df[df["source"].isin(st.session_state.filter_sources)]
     if st.session_state.filter_cities:
@@ -446,12 +461,29 @@ def render_job_list(df: pd.DataFrame):
     # Collapse by cluster_key: aggregate variant cities, keep canonical row's display data.
     # Any sibling matching the active filters keeps the cluster visible; the row shown is
     # always the canonical so clicks route to canonical detail.
-    visible_clusters = set(filtered["cluster_key"].unique())
-    canonicals = df[df["is_canonical"] & df["cluster_key"].isin(visible_clusters)].copy()
+    posting_filter_active = bool(
+        st.session_state.include_inactive and st.session_state.filter_posting_statuses
+    )
+    if posting_filter_active:
+        # Posting status belongs to an individual posting, so the displayed
+        # row must be one that actually carries a selected status. Prefer the
+        # canonical posting when it matches; otherwise use the newest match.
+        display_rows = filtered.copy()
+        display_rows["_canonical_pref"] = display_rows["is_canonical"].astype(int)
+        display_rows = display_rows.sort_values(
+            ["_canonical_pref", "first_seen"], ascending=[False, False]
+        )
+        canonicals = display_rows.drop_duplicates("cluster_key", keep="first").copy()
+        canonicals = canonicals.drop(columns=["_canonical_pref"])
+        cluster_source = filtered
+    else:
+        visible_clusters = set(filtered["cluster_key"].unique())
+        canonicals = df[df["is_canonical"] & df["cluster_key"].isin(visible_clusters)].copy()
+        cluster_source = df
 
     # Aggregate sibling cities per cluster
     def _agg_cities(cluster_key: str) -> tuple[str, int]:
-        cluster_rows = df[df["cluster_key"] == cluster_key]
+        cluster_rows = cluster_source[cluster_source["cluster_key"] == cluster_key]
         cities = []
         seen = set()
         for c in cluster_rows["city"]:

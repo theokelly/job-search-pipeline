@@ -99,6 +99,7 @@ def test_load_jobs_df_tiers_clusters_and_inactive(engine):
         s.add(_job("a2", location="Remote - Netherlands"))
         s.add(_job("b1", company="Beta", title="AI Lead"))
         s.add(_job("c1", company="Core", title="Data Lead", status="closed"))
+        s.add(_job("d1", company="Delta", title="Ops Lead", status="out_of_scope"))
         s.add(_score("a1", uid, STRONG_FIT, datetime(2026, 11, 4, 9, 0)))
         s.add(UserJobMeta(job_id="b1", user_id=uid, prescreen_status="rejected",
                           prescreen_reason="geography"))
@@ -118,7 +119,7 @@ def test_load_jobs_df_tiers_clusters_and_inactive(engine):
     assert int(df["is_canonical"].sum()) == 2
 
     df_all, _ = queries.load_jobs_df(include_inactive=True)
-    assert "c1" in set(df_all["id"])
+    assert {"c1", "d1"} <= set(df_all["id"])  # closed and out-of-scope load on opt-in
 
 
 def test_load_job_detail_returns_latest_score_and_parts(engine):

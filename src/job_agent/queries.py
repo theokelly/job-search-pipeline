@@ -216,8 +216,9 @@ def load_jobs_df(include_inactive: bool = False):
     """Load all jobs with their latest score and meta into a DataFrame.
 
     By default only ``active`` postings are loaded. When ``include_inactive`` is
-    set, ``closed`` and ``expired`` postings are loaded too — otherwise a job you
-    already applied to silently vanishes from the UI once its posting comes down.
+    set, ``closed``, ``expired``, and ``out_of_scope`` postings are loaded too.
+    Out-of-scope postings stay hidden in the default view because that status
+    is a deliberate hide; loading them requires the UI's explicit opt-in.
     """
     init_db()
     profile = load_profile("profile/theo.yaml")
