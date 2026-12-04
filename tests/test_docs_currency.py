@@ -1,16 +1,23 @@
 """Guard against the docs drifting from the code's public surface.
 
-The diagram test keeps the embedded copies identical to their .mmd
-sources. These tests go one level deeper: facts the docs state about the
-code — the CLI command list, the module inventory, the posting statuses,
-the tier names — are checked against the code itself, so adding a
-command or a module without documenting it fails the suite.
+The diagrams live only in OVERVIEW.md. These tests go one level deeper:
+facts the docs state about the code — the CLI command list, the module
+inventory, the posting statuses, the tier names — are checked against
+the code itself, so adding a command or a module without documenting
+it fails the suite.
 """
 
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def _overview_block(index: int) -> str:
+    text = (ROOT / "OVERVIEW.md").read_text()
+    blocks = re.findall(r"```mermaid\n(.*?)```", text, re.S)
+    assert len(blocks) > index, f"OVERVIEW.md Mermaid block {index} not found"
+    return blocks[index]
 
 
 def _cli_commands() -> set[str]:
@@ -22,9 +29,9 @@ def _cli_commands() -> set[str]:
 
 
 def _architecture_cli_node() -> set[str]:
-    text = (ROOT / "architecture.mmd").read_text()
+    text = _overview_block(1)
     m = re.search(r'CLI\["job-agent CLI<br/><i>(.*?)</i>', text, re.S)
-    assert m, "architecture.mmd CLI node not found"
+    assert m, "architecture diagram CLI node not found in OVERVIEW.md"
     names = m.group(1).replace("<br/>", "·").split("·")
     return {n.strip() for n in names if n.strip()}
 
@@ -60,9 +67,9 @@ def test_every_module_is_named_in_overview():
 def test_posting_statuses_match_data_model():
     from job_agent.stages.single import POSTING_STATUSES
 
-    diagram = (ROOT / "data-model.mmd").read_text()
+    diagram = _overview_block(3)
     missing = [s for s in POSTING_STATUSES if s not in diagram]
-    assert not missing, f"posting statuses missing from data-model.mmd: {missing}"
+    assert not missing, f"posting statuses missing from OVERVIEW data-model diagram: {missing}"
 
 
 def test_tiers_named_in_overview():
