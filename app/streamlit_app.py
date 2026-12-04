@@ -142,6 +142,7 @@ def _init_state():
         "search_text": "",
         "filter_since": "all",   # all | today | week | custom
         "filter_since_date": None,
+        "actionable_only": False,  # active postings with no application status
         "include_inactive": False,  # also load closed/expired/out-of-scope postings
 
         # Add-Job page state
@@ -330,6 +331,12 @@ def render_sidebar(df: pd.DataFrame):
         if st.session_state.page == "jobs" and df is not None and len(df):
             st.markdown("**Filters**")
 
+            st.session_state.actionable_only = st.checkbox(
+                "Actionable only",
+                value=st.session_state.actionable_only,
+                help="Show active postings with no application status: nothing applied, interviewing, rejected, or marked not pursuing.",
+            )
+
             all_tiers = sorted(df["display_tier"].dropna().unique(), key=lambda t: TIER_ORDER.get(t, 99))
             checkbox_multiselect("Tier", all_tiers, "filter_tiers")
 
@@ -389,6 +396,7 @@ def render_sidebar(df: pd.DataFrame):
                 )
 
             if any([
+                st.session_state.actionable_only,
                 st.session_state.filter_tiers,
                 st.session_state.filter_statuses,
                 st.session_state.include_inactive and st.session_state.filter_posting_statuses,
@@ -405,6 +413,7 @@ def render_sidebar(df: pd.DataFrame):
                     for _fk in ("filter_tiers", "filter_statuses", "filter_posting_statuses", "filter_sources", "filter_cities"):
                         st.session_state[f"{_fk}__pending"] = []
                         st.session_state[_fk] = []
+                    st.session_state.actionable_only = False
                     st.session_state.search_text = ""
                     st.session_state.filter_since = "all"
                     st.session_state.filter_since_date = None
@@ -415,6 +424,8 @@ def render_sidebar(df: pd.DataFrame):
 # Job list view
 # ---------------------------------------------------------------------------
 def apply_filters(df: pd.DataFrame) -> pd.DataFrame:
+    if st.session_state.actionable_only:
+        df = df[(df["posting_status"] == "active") & df["app_status"].isna()]
     if st.session_state.filter_tiers:
         df = df[df["display_tier"].isin(st.session_state.filter_tiers)]
     if st.session_state.filter_statuses:
@@ -461,12 +472,13 @@ def render_job_list(df: pd.DataFrame):
     # Collapse by cluster_key: aggregate variant cities, keep canonical row's display data.
     # Any sibling matching the active filters keeps the cluster visible; the row shown is
     # always the canonical so clicks route to canonical detail.
-    posting_filter_active = bool(
-        st.session_state.include_inactive and st.session_state.filter_posting_statuses
+    status_row_filter_active = bool(
+        st.session_state.actionable_only
+        or (st.session_state.include_inactive and st.session_state.filter_posting_statuses)
     )
-    if posting_filter_active:
-        # Posting status belongs to an individual posting, so the displayed
-        # row must be one that actually carries a selected status. Prefer the
+    if status_row_filter_active:
+        # These status filters belong to individual postings, so the displayed
+        # row must be one that actually carries the filtered status. Prefer the
         # canonical posting when it matches; otherwise use the newest match.
         display_rows = filtered.copy()
         display_rows["_canonical_pref"] = display_rows["is_canonical"].astype(int)
