@@ -135,6 +135,7 @@ def _init_state():
         "page": "jobs",           # jobs | stats
         "selected_job_id": None,
         "filter_tiers": [],
+        "sort_by": "Tier",          # Tier | Skill Fit | Pref Alignment | Combined Score | Newest
         "filter_statuses": [],
         "filter_posting_statuses": [],
         "filter_sources": [],
@@ -508,9 +509,32 @@ def render_job_list(df: pd.DataFrame):
         *canonicals["cluster_key"].map(_agg_cities)
     ) if not canonicals.empty else ([], [])
 
-    # Sort: tier order, then first_seen desc
+    # Sort control + ordering. "Tier" keeps the historical order (tier, then
+    # newest); the score sorts put unscored roles last and break ties by tier.
+    st.selectbox(
+        "Sort by",
+        ["Tier", "Skill Fit", "Pref Alignment", "Combined Score", "Newest"],
+        key="sort_by",
+    )
     canonicals["_tier_ord"] = canonicals["display_tier"].map(lambda t: TIER_ORDER.get(t, 99))
-    canonicals = canonicals.sort_values(["_tier_ord", "first_seen"], ascending=[True, False])
+    sort_by = st.session_state.sort_by
+    if sort_by == "Skill Fit":
+        canonicals = canonicals.sort_values(
+            ["skill_fit", "_tier_ord", "first_seen"],
+            ascending=[False, True, False], na_position="last")
+    elif sort_by == "Pref Alignment":
+        canonicals = canonicals.sort_values(
+            ["pref_alignment", "_tier_ord", "first_seen"],
+            ascending=[False, True, False], na_position="last")
+    elif sort_by == "Combined Score":
+        canonicals["_combined"] = canonicals["skill_fit"] + canonicals["pref_alignment"]
+        canonicals = canonicals.sort_values(
+            ["_combined", "_tier_ord", "first_seen"],
+            ascending=[False, True, False], na_position="last")
+    elif sort_by == "Newest":
+        canonicals = canonicals.sort_values(["first_seen"], ascending=[False])
+    else:
+        canonicals = canonicals.sort_values(["_tier_ord", "first_seen"], ascending=[True, False])
 
     total_jobs = len(df)
     total_clusters = df["cluster_key"].nunique()
@@ -539,6 +563,8 @@ def render_job_list(df: pd.DataFrame):
         "Title": canonicals["title"],
         "Locations": canonicals["_locations"],
         "Tier": canonicals["display_tier"],
+        "Skill": canonicals["skill_fit"],
+        "Pref": canonicals["pref_alignment"],
         "Status": canonicals["app_status"].map(lambda s: APP_STATUS_LABELS.get(s, "—")),
         "Source": canonicals["source"],
         "Seen": canonicals["first_seen"].astype(str),
@@ -563,6 +589,8 @@ def render_job_list(df: pd.DataFrame):
             "Title": st.column_config.TextColumn(width="large"),
             "Locations": st.column_config.TextColumn(width="medium"),
             "Seen": st.column_config.TextColumn(width="small"),
+            "Skill": st.column_config.NumberColumn(format="%.0f", width="small"),
+            "Pref": st.column_config.NumberColumn(format="%.0f", width="small"),
         },
     )
 
