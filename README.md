@@ -6,17 +6,21 @@ The pipeline is a cost-descending funnel: each stage is more expensive per job t
 
 ```
    SOURCES                     A stage's job is to
- ┌──────────────────┐          shrink the pool cheaply
- │ LinkedIn search  │          before the pool hits a
- │ Greenhouse ATS   │          more expensive stage.
- │ Lever ATS        │
- │ Ashby ATS        │
- │ Workday ATS      │
- │ Fanout sweep     │
- │ Gmail job alerts │
- │ Manual entry     │
- │ URL ingest       │
- └────────┬─────────┘
+ ┌─────────────────────┐       shrink the pool cheaply
+ │ LinkedIn search     │       before the pool hits a
+ │ Greenhouse ATS      │       more expensive stage.
+ │ Lever ATS           │
+ │ Ashby ATS           │
+ │ Workday ATS         │
+ │ Recruitee ATS       │
+ │ Teamtailor ATS      │
+ │ Workable ATS        │
+ │ SmartRecruiters ATS │
+ │ Fanout sweep        │
+ │ Gmail job alerts    │
+ │ Manual entry        │
+ │ URL ingest          │
+ └────────┬────────────┘
           │  raw postings
           ▼
  ┌──────────────────────────────┐   Rule-based, FREE.
@@ -59,7 +63,7 @@ Rendered diagrams of the whole system are in [OVERVIEW.md](OVERVIEW.md): the [fu
 
 ## How it works
 
-**Discover.** Pulls postings from LinkedIn, Gmail job alerts, manual adds, and the applicant tracking systems (ATS) companies post jobs on: Greenhouse, Lever, Ashby, Workday. A weekly fan-out sweep also walks the configured companies' ATS boards directly, which catches postings the alert channels miss. Postings are deduplicated as they are saved, so re-running discovery never creates copies.
+**Discover.** Pulls postings from LinkedIn, Gmail job alerts, manual adds, and the applicant tracking systems (ATS) companies post jobs on: Greenhouse, Lever, Ashby, Workday, Recruitee, Teamtailor, Workable, and SmartRecruiters. A weekly fan-out sweep also walks the configured companies' ATS boards directly, which catches postings the alert channels miss. Postings are deduplicated as they are saved, so re-running discovery never creates copies.
 
 **Pre-filter.** Deterministic rules from your profile drop obvious non-fits before any large language model (LLM) call is spent: dealbreaker keywords, wrong role types, locations outside your target geography. The cut is free and instant, and it is the highest-volume cut in the funnel.
 
@@ -71,7 +75,7 @@ Rendered diagrams of the whole system are in [OVERVIEW.md](OVERVIEW.md): the [fu
 
 **Generate.** On demand, per job: cover letter (Opus), resume recommendations, application-form answers, and a grounding check that verifies every claim in the letter against your materials. Generation is on-demand because the Opus calls are the expensive part. No point drafting letters for jobs you'll never touch. Two gates guard the drafts: a claim check flags numbers or claims in the resume edits that your materials don't support, and anything the grounding check can't verify comes back marked REVIEW rather than passing silently.
 
-**Review.** Everything lands in the Streamlit UI: browse by tier, read the score rationale and the drafts, mark jobs applied, interviewing, or rejected, and trigger scoring, generation, tailoring, or the cover-letter Doc per job. The pipeline stops at drafts; submitting is always a human action.
+**Review.** Everything lands in the Streamlit UI: browse by tier, read the score rationale and the drafts, mark jobs applied, interviewing, or rejected, mark a posting out of scope (a deliberate, sticky hide that discovery does not revive), and trigger scoring, generation, tailoring, or the cover-letter Doc per job. The pipeline stops at drafts; submitting is always a human action.
 
 ## Output packet
 

@@ -38,6 +38,10 @@ flowchart TD
         LV[Lever ATS]
         AS[Ashby ATS]
         WD[Workday ATS]
+        RT[Recruitee ATS]
+        TT[Teamtailor ATS]
+        WK[Workable ATS]
+        SR[SmartRecruiters ATS]
         FAN[Fanout sweep<br/><i>multi-ATS company sweep</i>]
         EM[Gmail job alerts]
         MAN[Manual entry]
@@ -49,6 +53,10 @@ flowchart TD
     LV --> F
     AS --> F
     WD --> F
+    RT --> F
+    TT --> F
+    WK --> F
+    SR --> F
     FAN --> F
     EM --> F
     MAN --> F
@@ -335,7 +343,7 @@ write actions, and builder modules directly:
   `discover`, `sweep`, `prune-closed`, `score`, for partial runs and recovery.
 - **Streamlit UI**: the operator console: browse and filter jobs, add a job by URL,
   read scores and drafts, trigger single-job score/generate/tailor/cover-letter-Doc
-  synchronously, track outcomes, and view pipeline stats. It reaches the shared code
+  synchronously, mark a posting out of scope (a deliberate, sticky hide that discovery does not revive), track outcomes, and view pipeline stats. It reaches the shared code
   four ways: the pipeline's single-job functions (`score_one`, `generate_one`),
   `queries.py` for read models, `mutations.py` for write actions, and the builder
   modules (`tailor.py`, `cover_letter_doc.py`) directly.
@@ -383,7 +391,7 @@ Postings don't stay open forever, so two maintenance passes keep the pool honest
 - **Prune closed**: checks active LinkedIn postings for a "no longer accepting applications"
   notice and flips those to `closed`.
 
-Only `active` jobs flow through scoring, generation, and the UI.
+Only `active` jobs flow through scoring and generation. The UI loads `active` jobs by default; closed, expired, and out-of-scope postings appear only when the operator opts in with 'Include closed / expired / out of scope postings'.
 
 ---
 
