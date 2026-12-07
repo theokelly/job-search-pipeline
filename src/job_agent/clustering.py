@@ -105,21 +105,33 @@ def geo_priority(job: Job, profile: dict) -> int:
     return _GEO_OTHER
 
 
+# Aggregator copies (LinkedIn, Indeed, ...) rank below the employer's own
+# board when both carry a substantive JD — the employer's posting is the
+# live application target, and a marginally longer aggregator JD (boilerplate
+# included) should not outrank it.
+_AGGREGATOR_SOURCES = {"linkedin", "linkedin_search", "indeed", "glassdoor"}
+_SUBSTANTIVE_JD_CHARS = 1000
+
+
 def pick_canonical(jobs: list[Job], profile: dict) -> Job:
     """Pick the canonical sibling. Sort order:
         1. geo_priority (Amsterdam commute > remote > rest of NL > other EU > other)
-        2. JD completeness (longer description_raw wins) — avoids picking a
-           LinkedIn card with no JD when a sibling has the full posting
-        3. first_seen (most recent wins as a final tiebreaker)
+        2. JD substance (a real description beats a stub card)
+        3. employer's own board before aggregator copies
+        4. JD completeness (longer description_raw wins)
+        5. first_seen (most recent wins as a final tiebreaker)
     """
-    return min(
-        jobs,
-        key=lambda j: (
+    def _key(j: Job):
+        jd_len = len(j.description_raw or "")
+        return (
             geo_priority(j, profile),
-            -len(j.description_raw or ""),
+            0 if jd_len >= _SUBSTANTIVE_JD_CHARS else 1,
+            1 if j.source in _AGGREGATOR_SOURCES else 0,
+            -jd_len,
             -(j.first_seen.timestamp() if j.first_seen else 0),
-        ),
-    )
+        )
+
+    return min(jobs, key=_key)
 
 
 # ---------------------------------------------------------------------------
