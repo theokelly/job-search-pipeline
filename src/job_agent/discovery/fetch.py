@@ -1,8 +1,9 @@
 """Single-URL job extraction — the shared door for one posting.
 
-Recognized ATS board URLs (Ashby, Greenhouse, Lever) are fetched
-through the ATS's own API (structured fields, canonical location);
-every other URL falls back to the manual.fetch_from_url HTML cascade.
+Recognized ATS board URLs (Ashby, Greenhouse, Lever, SmartRecruiters)
+are fetched through the ATS's own API (structured fields, canonical
+location); every other URL falls back to the manual.fetch_from_url
+HTML cascade.
 
 Used by fan-out discovery (per search hit), `job-agent ingest`
 (agent-driven adds), and the UI Add-Job flow. Moved out of fanout.py
@@ -27,11 +28,12 @@ class PostingGone(Exception):
 _ASHBY_RE = re.compile(r"jobs\.ashbyhq\.com/([^/]+)/([0-9a-f-]{36})", re.I)
 _GREENHOUSE_RE = re.compile(r"(?:job-boards|boards)\.greenhouse\.io/([^/]+)/jobs/(\d+)", re.I)
 _LEVER_RE = re.compile(r"jobs\.lever\.co/([^/]+)/([0-9a-f-]{36})", re.I)
+_SMARTRECRUITERS_RE = re.compile(r"jobs\.smartrecruiters\.com/([^/]+)/(\d+)", re.I)
 
 
 def parse_ats_url(url: str) -> Optional[tuple[str, str, str]]:
     """Recognize a board posting URL. Returns (kind, board_slug, posting_id)."""
-    for kind, rx in (("ashby", _ASHBY_RE), ("greenhouse", _GREENHOUSE_RE), ("lever", _LEVER_RE)):
+    for kind, rx in (("ashby", _ASHBY_RE), ("greenhouse", _GREENHOUSE_RE), ("lever", _LEVER_RE), ("smartrecruiters", _SMARTRECRUITERS_RE)):
         m = rx.search(url or "")
         if m:
             return kind, m.group(1), m.group(2)
@@ -53,6 +55,7 @@ def normalize_url(url: str) -> str:
             "ashby": "jobs.ashbyhq.com",
             "greenhouse": "job-boards.greenhouse.io",
             "lever": "jobs.lever.co",
+            "smartrecruiters": "jobs.smartrecruiters.com",
         }[kind]
         path = f"/{board}/jobs/{posting_id}" if kind == "greenhouse" else f"/{board}/{posting_id}"
         return f"https://{host}{path}"
@@ -89,6 +92,26 @@ def _fetch_ats_job(kind: str, board: str, posting_id: str) -> Optional[Job]:
         resp = httpx.get(url, params={"mode": "json"}, timeout=15)
         resp.raise_for_status()
         return normalize_lever(company, resp.json())
+    if kind == "smartrecruiters":
+        from .smartrecruiters import BASE as SR_BASE, _fetch_detail
+        from .normalizer import normalize_smartrecruiters
+
+        # Fetch the posting directly by id — the board list endpoint does
+        # not surface every live posting (the JDE AI & Automation Lead,
+        # 2026-12-07, was absent from the list while live at its own URL).
+        resp = httpx.get(
+            f"{SR_BASE.format(company_id=board)}/{posting_id}", timeout=15
+        )
+        if resp.status_code == 404:
+            raise PostingGone(f"smartrecruiters board '{board}' no longer lists {posting_id}")
+        resp.raise_for_status()
+        posting = resp.json()
+        # The payload carries the employer's own company name (all-caps);
+        # title-case it for display instead of the slug guess, which cannot
+        # split a concatenated identifier.
+        display = ((posting.get("company") or {}).get("name") or "").title()
+        detail = _fetch_detail(board, posting["uuid"]) if posting.get("uuid") else {}
+        return normalize_smartrecruiters(display or company, board, posting, detail)
     return None
 
 
