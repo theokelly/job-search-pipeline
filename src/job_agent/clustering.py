@@ -12,6 +12,8 @@ This module derives a `cluster_key` from (company, title) so the pipeline can:
 
 Pure functions over Job rows — no DB writes — to keep things testable.
 """
+import html
+import re
 from typing import Iterable
 
 from .db import Job
@@ -24,8 +26,35 @@ from . import settings
 
 def _normalize(s: str) -> str:
     """Lowercase, keep only [a-z0-9]. Strips punctuation, whitespace, accents
-    don't matter since we just want a stable key."""
-    return "".join(ch for ch in (s or "").lower() if ch.isalnum())
+    don't matter since we just want a stable key. HTML entities are unescaped
+    first, so a board title like "Head of AI &amp; Growth" keys the same as
+    the LinkedIn copy's "Head of AI & Growth"."""
+    return "".join(ch for ch in html.unescape(s or "").lower() if ch.isalnum())
+
+
+# Tokens that carry no identity in a company name: legal forms and generic
+# corporate filler. The same employer shows up as e.g. "ING Nederland"
+# (LinkedIn) and "ING Bank Personeel BV" (its Workday board); dropping these
+# tokens keys both to "ing". A false merge additionally needs an identical
+# normalized title, which keeps the risk negligible.
+_COMPANY_FILLER_TOKENS = {
+    "bv", "nv", "vba", "ltd", "limited", "inc", "llc", "corp", "corporation",
+    "gmbh", "ag", "sa", "bvba", "co", "company",
+    "bank", "personeel", "nederland", "netherlands", "group", "groep",
+    "holding", "holdings", "international", "the",
+}
+
+
+def _normalize_company(s: str) -> str:
+    """Normalize a company name for clustering: unescape, split into word
+    tokens, drop legal-form / filler tokens, rejoin. Falls back to the plain
+    normalized string when every token is filler."""
+    # Dots are dropped before tokenizing so "B.V." arrives as the token "bv".
+    tokens = re.findall(r"[a-z0-9]+", html.unescape(s or "").lower().replace(".", ""))
+    kept = [t for t in tokens if t not in _COMPANY_FILLER_TOKENS]
+    if not kept:
+        return _normalize(s)
+    return "".join(kept)
 
 
 def cluster_key(job: Job) -> str:
@@ -34,7 +63,7 @@ def cluster_key(job: Job) -> str:
     Location is intentionally excluded — that's exactly what we want to collapse
     across (e.g. "Director of Data" posted in NL/UK/Spain/Portugal).
     """
-    return f"{_normalize(job.company)}|{_normalize(job.title)}"
+    return f"{_normalize_company(job.company)}|{_normalize(job.title)}"
 
 
 # ---------------------------------------------------------------------------

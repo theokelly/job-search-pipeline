@@ -9,6 +9,8 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import html
+
 import pandas as pd
 from sqlmodel import select
 
@@ -281,8 +283,8 @@ def load_jobs_df(include_inactive: bool = False):
             ck = clustering.cluster_key(job)
             rows.append({
                 "id": job.id,
-                "company": job.company,
-                "title": job.title,
+                "company": html.unescape(job.company),
+                "title": html.unescape(job.title),
                 "location": job.location,
                 "city": _clean_location(job.location),
                 "source": SOURCE_LABELS.get(job.source, job.source),
