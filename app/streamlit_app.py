@@ -563,11 +563,11 @@ def render_job_list(df: pd.DataFrame):
         "Title": canonicals["title"],
         "Locations": canonicals["_locations"],
         "Tier": canonicals["display_tier"],
-        "Skill": canonicals["skill_fit"],
-        "Pref": canonicals["pref_alignment"],
         "Status": canonicals["app_status"].map(lambda s: APP_STATUS_LABELS.get(s, "—")),
         "Source": canonicals["source"],
         "Seen": canonicals["first_seen"].astype(str),
+        "Skill": canonicals["skill_fit"],
+        "Pref": canonicals["pref_alignment"],
     })
     # Only surface the posting-status column when inactive postings are in view,
     # so the common active-only list stays uncluttered.
