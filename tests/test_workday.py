@@ -47,9 +47,8 @@ def test_normalize_workday_missing_detail():
     assert job.title == "Head of Analytics"
 
 
-def test_fetch_jobs_unions_queries_and_dedupes(monkeypatch):
-    calls = {"posts": [], "gets": []}
-
+def _fake_board(monkeypatch, postings, calls):
+    # Fake httpx so fetch_jobs sweeps `postings` in one list response.
     class FakeResp:
         def __init__(self, payload):
             self._payload = payload
@@ -62,7 +61,7 @@ def test_fetch_jobs_unions_queries_and_dedupes(monkeypatch):
 
     def fake_post(url, json=None, headers=None, timeout=None):
         calls["posts"].append((url, json["searchText"]))
-        return FakeResp({"total": 1, "jobPostings": [POSTING]})
+        return FakeResp({"total": len(postings), "jobPostings": postings})
 
     def fake_get(url, headers=None, timeout=None):
         calls["gets"].append(url)
@@ -71,14 +70,47 @@ def test_fetch_jobs_unions_queries_and_dedupes(monkeypatch):
     monkeypatch.setattr(workday.httpx, "post", fake_post)
     monkeypatch.setattr(workday.httpx, "get", fake_get)
 
+
+def test_fetch_jobs_sweeps_once_and_matches_locally(monkeypatch):
+    calls = {"posts": [], "gets": []}
+    other = dict(POSTING, title="Data Platform Engineer",
+                 externalPath="/job/Amsterdam/Data-Platform-Engineer_67890")
+    off_topic = dict(POSTING, title="Facilities Manager",
+                     externalPath="/job/Amsterdam/Facilities-Manager_11111")
+    _fake_board(monkeypatch, [POSTING, other, off_topic], calls)
+
     jobs = workday.fetch_jobs(
         "Philips", "philips.wd3.myworkdayjobs.com/jobs-and-careers",
         queries=["analytics", "data"])
-    # Same posting returned for both queries -> deduped to one job, one detail fetch
-    assert len(jobs) == 1
-    assert len(calls["gets"]) == 1
-    assert jobs[0].source == "workday_api"
+    # One unfiltered sweep (not one search per query); only postings whose
+    # title/location text matches a term come back, each with a detail fetch.
+    assert [text for _, text in calls["posts"]] == [""]
+    assert {j.title for j in jobs} == {"Head of Analytics", "Data Platform Engineer"}
+    assert len(calls["gets"]) == 2
+    assert all(j.source == "workday_api" for j in jobs)
     assert any("wday/cxs/philips/jobs-and-careers/jobs" in u for u, _ in calls["posts"])
+
+
+def test_fetch_jobs_reuses_known_descriptions(monkeypatch):
+    calls = {"posts": [], "gets": []}
+    _fake_board(monkeypatch, [POSTING], calls)
+    url = ("https://philips.wd3.myworkdayjobs.com/jobs-and-careers"
+           + POSTING["externalPath"])
+
+    jobs = workday.fetch_jobs(
+        "Philips", "philips.wd3.myworkdayjobs.com/jobs-and-careers",
+        queries=["analytics"],
+        known_descriptions={url: "Stored JD from last run."})
+    # Known posting: no detail fetch, stored description carried through.
+    assert calls["gets"] == []
+    assert jobs[0].description_raw == "Stored JD from last run."
+
+    jobs = workday.fetch_jobs(
+        "Philips", "philips.wd3.myworkdayjobs.com/jobs-and-careers",
+        queries=["analytics"], known_descriptions={})
+    # Unknown posting: detail fetched as before.
+    assert len(calls["gets"]) == 1
+    assert "Lead our analytics org" in jobs[0].description_raw
 
 
 # --- 429 retry -------------------------------------------------------------
@@ -129,7 +161,7 @@ def test_list_postings_gives_up_after_retries(monkeypatch):
     monkeypatch.setattr(workday.time, "sleep", lambda _: None)
     with _pytest.raises(_httpx.HTTPStatusError):
         workday._list_postings("h", "t", "s", "data")
-    assert attempts["n"] == len(workday._RETRY_DELAYS) + 1
+    assert attempts["n"] == len(workday._LIST_RETRY_DELAYS) + 1
 
 
 class _FakeClock:
@@ -177,3 +209,35 @@ def test_begin_tenant_cools_down_only_on_switch(monkeypatch):
     monkeypatch.setattr(workday, '_last_request_at', clock.now - workday._TENANT_COOLDOWN - 5.0)
     workday._begin_tenant('darktrace')
     assert len(clock.sleeps) == 1
+
+
+class _Resp429Bare:
+    # 429 without a Retry-After header, so the ladder sets the wait.
+
+    def raise_for_status(self):
+        req = _httpx.Request("POST", "https://x.wday/jobs")
+        resp = _httpx.Response(429, request=req)
+        raise _httpx.HTTPStatusError("429", request=req, response=resp)
+
+    def json(self):
+        return {}
+
+
+def test_list_postings_uses_long_retry_ladder(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(workday.httpx, "post", lambda *a, **k: _Resp429Bare())
+    monkeypatch.setattr(workday, "_pace", lambda: None)
+    monkeypatch.setattr(workday.time, "sleep", sleeps.append)
+    with _pytest.raises(_httpx.HTTPStatusError):
+        workday._list_postings("h", "t", "s")
+    assert sleeps == list(workday._LIST_RETRY_DELAYS)
+
+
+def test_fetch_detail_keeps_short_retry_ladder(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(workday.httpx, "get", lambda *a, **k: _Resp429Bare())
+    monkeypatch.setattr(workday, "_pace", lambda: None)
+    monkeypatch.setattr(workday.time, "sleep", sleeps.append)
+    with _pytest.raises(_httpx.HTTPStatusError):
+        workday._fetch_detail("h", "t", "s", "/job/x")
+    assert sleeps == list(workday._RETRY_DELAYS)

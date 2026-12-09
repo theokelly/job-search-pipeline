@@ -21,8 +21,12 @@ from ..db import Job
 from .normalizer import normalize_workday
 
 
-# Server-side keyword searches keep detail-fetch volume sane (Philips has
-# 800+ postings; only a fraction are data/AI/strategy roles).
+# Client-side match terms for the board sweep (Philips has 800+ postings;
+# only a fraction are data/AI/strategy roles). Until 2026-12 these ran as
+# server-side keyword searches — six searches per tenant, each paginating
+# the list endpoint, which is exactly the endpoint that rate-limits. The
+# fetcher now sweeps the full list once (empty search text) and matches
+# these terms locally against each posting's title and location text.
 DEFAULT_QUERIES = [
     "analytics",
     "artificial intelligence",
@@ -45,6 +49,12 @@ _HEADERS = {
 # So: pace requests at least _MIN_INTERVAL apart, and retry 429s on a
 # backoff ladder whose cumulative wait spans the penalty window.
 _RETRY_DELAYS = (5.0, 20.0, 45.0)
+# The list endpoint is where the rotating 429s kept landing (Dec 2026):
+# a tenant that exhausted the short ladder lost its whole board for that
+# run. The single sweep makes far fewer list calls than the six keyword
+# searches did, so list calls get patience measured in minutes instead.
+_LIST_RETRY_DELAYS = (60.0, 120.0, 240.0)
+_LIST_RETRY_MAX_DELAY = 300.0
 _MIN_INTERVAL = 1.0
 # The wd3 rate budget appears to be shared across tenants: in back-to-back
 # full discovery runs (2026-12-02), whichever tenant ran last in the
@@ -87,26 +97,26 @@ def _begin_tenant(tenant: str) -> None:
     _last_tenant = tenant
 
 
-def _with_429_retry(call):
+def _with_429_retry(call, delays=_RETRY_DELAYS, max_delay=60.0):
     """Run an httpx call, retrying 429 responses with backoff.
 
     Any other error — and a 429 that outlasts the retries — propagates
     unchanged, so a genuinely dead board still surfaces as a source error.
     """
-    for attempt in range(len(_RETRY_DELAYS) + 1):
+    for attempt in range(len(delays) + 1):
         try:
             return call()
         except httpx.HTTPStatusError as e:
-            if e.response.status_code != 429 or attempt == len(_RETRY_DELAYS):
+            if e.response.status_code != 429 or attempt == len(delays):
                 raise
-            delay = _RETRY_DELAYS[attempt]
+            delay = delays[attempt]
             retry_after = e.response.headers.get("Retry-After")
             if retry_after:
                 try:
                     delay = float(retry_after)
                 except ValueError:
                     pass
-            time.sleep(min(delay, 60.0))
+            time.sleep(min(delay, max_delay))
 
 
 def _split_board(workday_board: str) -> tuple[str, str, str]:
@@ -117,7 +127,7 @@ def _split_board(workday_board: str) -> tuple[str, str, str]:
     return host, tenant, site
 
 
-def _list_postings(host: str, tenant: str, site: str, search_text: str) -> list[dict]:
+def _list_postings(host: str, tenant: str, site: str, search_text: str = "") -> list[dict]:
     url = f"https://{host}/wday/cxs/{tenant}/{site}/jobs"
     postings: list[dict] = []
     offset = 0
@@ -135,7 +145,8 @@ def _list_postings(host: str, tenant: str, site: str, search_text: str) -> list[
             )
             r.raise_for_status()
             return r
-        resp = _with_429_retry(_post)
+        resp = _with_429_retry(
+            _post, delays=_LIST_RETRY_DELAYS, max_delay=_LIST_RETRY_MAX_DELAY)
         data = resp.json()
         batch = data.get("jobPostings", [])
         if not batch:
@@ -159,17 +170,28 @@ def _fetch_detail(host: str, tenant: str, site: str, external_path: str) -> dict
     return resp.json()
 
 
+def _matches(posting: dict, queries: list[str]) -> bool:
+    """Client-side stand-in for the old server-side keyword search: a
+    posting matches when any term appears in its title or location text
+    (the only searchable text the list payload carries)."""
+    text = f"{posting.get('title', '')} {posting.get('locationsText', '')}".lower()
+    return any(q.lower() in text for q in queries)
+
+
 def fetch_jobs(
     company: str,
     workday_board: str,
     queries: list[str] | None = None,
     max_details: int = 150,
+    known_descriptions: dict[str, str] | None = None,
 ) -> list[Job]:
     """Fetch one tenant's postings, serialized against other tenants."""
     _, tenant, _ = _split_board(workday_board)
     with _tenant_slot:
         _begin_tenant(tenant)
-        return _fetch_jobs(company, workday_board, queries=queries, max_details=max_details)
+        return _fetch_jobs(
+            company, workday_board, queries=queries, max_details=max_details,
+            known_descriptions=known_descriptions)
 
 
 def _fetch_jobs(
@@ -177,27 +199,40 @@ def _fetch_jobs(
     workday_board: str,
     queries: list[str] | None = None,
     max_details: int = 150,
+    known_descriptions: dict[str, str] | None = None,
 ) -> list[Job]:
-    """Fetch postings matching any of `queries` (union, deduped by path).
+    """Sweep the tenant's full board once and match `queries` locally.
 
-    Each query runs server-side; only matching postings get a detail fetch.
-    `max_details` bounds HTTP volume per company.
+    A posting's detail (its JD) is fetched only when the posting is new
+    or has no stored description: `known_descriptions` maps posting URL
+    to the description already in the DB, and a hit reuses that text, so
+    a re-run costs one list sweep plus details for genuinely new
+    postings. The list payload carries no change marker, so "changed"
+    is approximated by "not in the DB with a stored description".
+    `max_details` bounds actual detail HTTP fetches per company.
     """
     host, tenant, site = _split_board(workday_board)
     queries = queries if queries is not None else DEFAULT_QUERIES
+    known = known_descriptions or {}
 
     seen: dict[str, dict] = {}  # externalPath -> posting
-    for q in queries:
-        for p in _list_postings(host, tenant, site, q):
-            path = p.get("externalPath", "")
-            if path:
-                seen.setdefault(path, p)
+    for p in _list_postings(host, tenant, site, ""):
+        path = p.get("externalPath", "")
+        if path and _matches(p, queries):
+            seen.setdefault(path, p)
 
     jobs: list[Job] = []
-    for path, posting in list(seen.items())[:max_details]:
-        try:
-            detail = _fetch_detail(host, tenant, site, path)
-        except Exception:
-            detail = {}
+    details_fetched = 0
+    for path, posting in seen.items():
+        stored = known.get(f"https://{host}/{site}{path}", "")
+        detail: dict = {}
+        if stored:
+            detail = {"jobPostingInfo": {"jobDescription": stored}}
+        elif details_fetched < max_details:
+            details_fetched += 1
+            try:
+                detail = _fetch_detail(host, tenant, site, path)
+            except Exception:
+                detail = {}
         jobs.append(normalize_workday(company, host, site, posting, detail))
     return jobs
