@@ -241,3 +241,31 @@ def test_fetch_detail_keeps_short_retry_ladder(monkeypatch):
     with _pytest.raises(_httpx.HTTPStatusError):
         workday._fetch_detail("h", "t", "s", "/job/x")
     assert sleeps == list(workday._RETRY_DELAYS)
+
+
+def test_list_postings_pages_past_zero_total(monkeypatch):
+    # Unilever's CXS reports the real total only on the first page and
+    # total=0 afterwards; paging must not stop at page two.
+    pages = {
+        0: {"total": 45, "jobPostings": [dict(POSTING, externalPath=f"/job/x/{i}") for i in range(20)]},
+        20: {"total": 0, "jobPostings": [dict(POSTING, externalPath=f"/job/x/{i}") for i in range(20, 40)]},
+        40: {"total": 0, "jobPostings": [dict(POSTING, externalPath=f"/job/x/{i}") for i in range(40, 45)]},
+    }
+
+    class FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self._payload
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        return FakeResp(pages[json["offset"]])
+
+    monkeypatch.setattr(workday.httpx, "post", fake_post)
+    monkeypatch.setattr(workday.time, "sleep", lambda _: None)
+    postings = workday._list_postings("h", "t", "s")
+    assert len(postings) == 45

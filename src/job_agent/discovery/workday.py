@@ -133,6 +133,10 @@ def _list_postings(host: str, tenant: str, site: str, search_text: str = "") -> 
     offset = 0
     # Page size 20: some tenants (e.g. Philips) reject larger limits with 400.
     limit = 20
+    # Some tenants (Unilever, verified 2026-12-09) report the real total
+    # only on the first page and total=0 afterwards, so the first page's
+    # total is the target; a short or empty page also ends the sweep.
+    total: int | None = None
     while True:
         def _post():
             _pace()
@@ -148,12 +152,14 @@ def _list_postings(host: str, tenant: str, site: str, search_text: str = "") -> 
         resp = _with_429_retry(
             _post, delays=_LIST_RETRY_DELAYS, max_delay=_LIST_RETRY_MAX_DELAY)
         data = resp.json()
+        if total is None:
+            total = data.get("total") or 0
         batch = data.get("jobPostings", [])
         if not batch:
             break
         postings.extend(batch)
         offset += len(batch)
-        if offset >= data.get("total", 0):
+        if len(batch) < limit or (total and offset >= total):
             break
     return postings
 
