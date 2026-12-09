@@ -158,7 +158,7 @@ def run_discover(
                 errors.append((f"ashby {name}", e))
         if workday_board:
             try:
-                jobs += wd_fetch(name, workday_board)
+                jobs += wd_fetch(name, workday_board, known_descriptions=wd_known_descriptions)
             except Exception as e:
                 errors.append((f"workday {name}", e))
         if recruitee_company:
@@ -191,6 +191,22 @@ def run_discover(
         or c.get("workable_token") or c.get("smartrecruiters_company")
     ]
     total_boards = len(board_companies)
+
+    # Stored Workday descriptions keyed by posting URL, built once on the
+    # main thread. The Workday fetcher reuses them for postings it already
+    # knows, so a re-run pays detail fetches only for new postings.
+    wd_known_descriptions: dict[str, str] = {}
+    if any(c.get("workday_board") for c in board_companies):
+        with get_session() as _s:
+            wd_known_descriptions = {
+                j.url: j.description_raw
+                for j in _s.exec(
+                    sql_select(Job).where(
+                        Job.source == "workday_api", Job.description_raw != ""
+                    )
+                ).all()
+                if j.url
+            }
 
     # Fetch phase: every source's HTTP work runs concurrently in threads;
     # the processing below stays serial and in the historical order. The
