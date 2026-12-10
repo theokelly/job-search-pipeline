@@ -31,6 +31,7 @@ DEFAULT_QUERIES = [
     "analytics",
     "artificial intelligence",
     "data",
+    "intelligence",
     "strategy",
     "transformation",
     "chief of staff",
