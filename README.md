@@ -47,9 +47,9 @@ The pipeline is a cost-descending funnel: each stage is more expensive per job t
  └────────┬─────────────────────┘   Tiers: Strong Fit / Worth
           │  scored jobs            Reviewing / Long Shot / Skip.
           ▼
- ┌──────────────────────────────┐   Opus (most expensive). On demand only,
+ ┌──────────────────────────────┐   Evidence-first. On demand only,
  │ 5. GENERATE                  │   never in the scheduled run. Strong Fit
- │    (Opus)                    │   by default. Produces cover letter,
+ │    (Sonnet/Opus)             │   by default. Produces cover letter,
  └────────┬─────────────────────┘   resume rec, answers, grounding check.
           │  application materials
           ▼
@@ -73,7 +73,7 @@ Rendered diagrams of the whole system are in [OVERVIEW.md](OVERVIEW.md): the [fu
 
 **Score.** Sonnet scores fit structurally: skill fit and preference alignment as separate subscores, plus gaps, positioning notes, and a recommended resume version. The output is a tier: Strong Fit, Worth Reviewing, Long Shot, Skip. Runs through the Batches API at a 50% discount. The scoring prompts are calibrated against a golden-case eval set, so a prompt change that moves scores shows up as an eval diff first.
 
-**Generate.** On demand, per job: cover letter (Opus), resume recommendations, application-form answers, and a grounding check that verifies every claim in the letter against your materials. Generation is on-demand because the Opus calls are the expensive part. No point drafting letters for jobs you'll never touch. Two gates guard the drafts: a claim check flags numbers or claims in the resume edits that your materials don't support, and anything the grounding check can't verify comes back marked REVIEW rather than passing silently.
+**Generate.** On demand, per job. Generation first maps each material requirement to supported, partial, or gap evidence from the full job description, resume, STAR stories, brag sheet, narrative, and canonical constraints. It may then propose zero to six resume edits against stable paragraph IDs; zero is valid. Resume generation uses Sonnet, or Opus for Strong Fit. Cover letters use the same evidence map. Standard form answers are deterministic, salary stays a TODO, and a model handles only explicit job-specific questions. Deterministic quote and number checks plus structured per-edit and per-claim grounding gate the packet; flagged edits are retried once or dropped.
 
 **Review.** Everything lands in the Streamlit UI: browse by tier, read the score rationale and the drafts, mark jobs applied, interviewing, or rejected, mark a posting out of scope (a deliberate, sticky hide that discovery does not revive), and trigger scoring, generation, tailoring, or the cover-letter Doc per job. The pipeline stops at drafts; submitting is always a human action.
 
@@ -85,16 +85,16 @@ Every generated application lands in `outputs/<user>/{date}_{company}_{role}/`:
 |---|---|
 | `job.md` | Source, URL, scores, and a job description preview; the quick-glance summary |
 | `cover_letter.md` | Draft letter; edit, then paste |
-| `resume_recommendation.md` | Which resume version to use + surgical text edits |
+| `resume_recommendation.md` | Evidence map plus zero to six ID-based edits and machine-readable schema |
 | `answers.md` | Pre-drafted application-form answers; `TODO` where the profile can't answer |
-| `grounding_check.md` | Claim-by-claim verification of the letter against your materials; `REVIEW` flags for human eyes |
+| `grounding_check.md` | Structured per-edit and cover-claim verdicts; failed checks block tailoring |
 | `score.json` | Tier, scores, rationale, gaps, positioning notes |
 
 ## Resume tailoring
 
-`job-agent tailor-resume` applies a `resume_recommendation.md` to a copy of your base resume PPTX (text swaps and in-section bullet reorders, formatting preserved) and flags anything that might have overflowed its text frame (exit code 2). It removes the mechanical toil. The review pass stays human.
+`job-agent tailor-resume` applies only v2 ID-based edits whose expected original text matches exactly. Ambiguous or mismatched targets fail closed, legacy free-text recommendations must be regenerated, and the saved deck is read back to verify that only intended shapes changed. Matching, layout, grounding, or read-back failure blocks Drive upload while retaining the local PPTX and report.
 
-Two layers, kept in sync: the `.md` files under `profile/resume_versions/` are the text layer the LLM reads (with character budgets so suggestions stay layout-safe); the PPTX is the layout layer. `job-agent doctor` verifies the two match.
+Two layers, kept in sync: `profile/resume_base.md` is the generated text mirror with stable targets and budgets; the PPTX is the layout layer. `job-agent doctor` verifies the two match.
 
 ## Quickstart
 
@@ -150,7 +150,7 @@ Ad-hoc additions go through the same gate as discovered jobs: `job-agent ingest 
 
 ## The profile
 
-Everything personal lives in gitignored `profile/`: resume versions, STAR stories (structured accomplishment examples: situation, task, action, result), cover-letter principles, target roles and geography, scoring preferences, and vetted application answers. `profile_template/example.yaml` documents the full schema. Copy it and fill in your own. (It was generated from a real profile by `scripts/build_profile_template.py`, which redacts identity, secrets, and personal answers; re-run it after changing your profile.)
+Everything personal lives in gitignored `profile/`: resume mirror, canonical constraints, STAR stories (structured accomplishment examples: situation, task, action, result), cover-letter principles, target roles and geography, scoring preferences, and vetted application answers. `profile_template/example.yaml` documents the full schema. Copy it and fill in your own. (It was generated from a real profile by `scripts/build_profile_template.py`, which redacts identity, secrets, and personal answers; re-run it after changing your profile.)
 
 ## Cost
 
@@ -162,7 +162,7 @@ Measured costs with batching:
 | Score 1 job | Sonnet | ~$0.005 |
 | Cover letter (Strong Fit) | Opus | ~$0.07 |
 | Cover letter (Worth Reviewing) | Sonnet | ~$0.04 |
-| Answers + grounding check | Haiku | ~$0.01 |
+| Grounding checks | Haiku | varies with full evidence |
 
 Materials generate for Strong Fit only by default; Worth Reviewing letters are per-job from the UI. That cuts generation volume ~8x.
 

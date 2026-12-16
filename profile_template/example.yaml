@@ -438,7 +438,10 @@ pipeline:
 models:
   prescreen: claude-haiku-4-5-20251001
   score: claude-sonnet-4-6
-  resume_recommendation: claude-haiku-4-5-20251001
+  resume_recommendation_by_tier:
+    Strong Fit: claude-opus-4-7
+    Worth Reviewing: claude-sonnet-4-6
+  resume_recommendation_default: claude-sonnet-4-6
   cover_letter_by_tier:
     Strong Fit: claude-opus-4-7
     Worth Reviewing: claude-sonnet-4-6
@@ -446,13 +449,6 @@ models:
 truncation:
   prescreen_jd_chars: 1000
   score_jd_chars: 4500
-  cover_letter_jd_chars: 4000
-  resume_rec_jd_chars: 3000
-  cover_letter_starls_chars: 4000
-  cover_letter_meta_quotes_chars: 1000
-  cover_letter_resume_chars: 3000
-  cover_letter_examples_chars: 5000
-  resume_rec_resume_chars: 4000
 batches:
   enabled_by_default: true
   poll_timeout_seconds: 1800

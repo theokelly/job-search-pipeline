@@ -66,7 +66,7 @@ flowchart TD
     CL["2 · Cluster<br/><i>company + title key</i>"]
     PS["3 · Prescreen<br/><i>Haiku · cheap gate</i>"]
     SC["4 · Score<br/><i>Sonnet · assign tier</i>"]
-    GEN["5 · Generate<br/><i>Opus · on demand — not part of run</i>"]
+    GEN["5 · Generate<br/><i>evidence map · Sonnet/Opus · on demand</i>"]
     UI["6 · Review &amp; apply<br/><i>Streamlit · operator console</i>"]
 
     F -->|kept| CL
@@ -76,7 +76,7 @@ flowchart TD
     PS -.->|rejected| X2((skipped))
     SC -->|Strong Fit| GEN
     SC -.->|Worth Reviewing /<br/>Long Shot / Skip| DB[(SQLite DB)]
-    GEN -->|cover letter + resume rec<br/>+ answers + grounding check| UI
+    GEN -->|evidence map + ID edits + letter<br/>+ answers + grounding gate| UI
 
     CL -. "results replicate<br/>to sibling postings" .-> SIB[/sibling jobs/]
 
@@ -233,6 +233,8 @@ its siblings. This is the single biggest cost saver.
 **Cheapest-model-first gating.** Rules → Haiku → Sonnet → Opus. Each layer removes work from
 the more expensive layer above it. Opus (materials generation) only ever sees a small,
 pre-vetted slice of the original pool.
+
+**Evidence before drafting.** On-demand generation is not truncated: the full cleaned job description and career sources produce a supported/partial/gap map with exact quotes and withheld claims. Score notes are unverified hypotheses. Resume edits are optional, ID-based, and grounded per edit; cover claims are checked and revised once. Failed grounding blocks tailoring without an explicit override.
 
 **Batch API by default.** Prescreening and scoring submit their LLM calls through Anthropic's
 Batches API, which is ~50% cheaper than synchronous calls (at the cost of latency, results
@@ -405,16 +407,16 @@ Only `active` jobs flow through scoring and generation. The UI loads `active` jo
 | `src/job_agent/filter.py` | The free rule-based pre-filter. |
 | `src/job_agent/clustering.py` | Cluster-key derivation and canonical selection. |
 | `src/job_agent/scoring/` | Prescreen (Haiku) + score (Sonnet) prompts and logic. |
-| `src/job_agent/generation/` | Cover letter, resume recommendation, application answers, and the claim/grounding checks on them. |
+| `src/job_agent/generation/` | Full-evidence context, evidence map, zero-to-six ID-based resume edits, cover letter, deterministic standard answers, and structured claim/grounding gates. |
 | `src/job_agent/batches.py` | Anthropic Batches API submit/poll/collect helpers. |
 | `src/job_agent/anthropic_response.py` | Shared Anthropic response parsing: joins text blocks and ignores thinking/tool blocks. |
 | `src/job_agent/db.py` | SQLModel schema + session helpers. |
 | `src/job_agent/queries.py` | Pure DB queries behind the UI's read models (job list, job detail, stats), unit-tested; the app renders and caches them. |
 | `src/job_agent/mutations.py` | The UI's write actions: application-status tracking (applied cluster-wide, so siblings stay consistent) and manual job saves. |
-| `src/job_agent/tailor.py` + `layout_check.py` | Resume tailoring: applies recommendation edits to a copy of the base PPTX; the layout check estimates wrapped line counts with real glyph metrics and flags edits that would overflow their text frame. |
+| `src/job_agent/tailor.py` + `layout_check.py` | Fail-closed resume tailoring: stable IDs, exact expected text, explicit reorders, layout checks, read-back verification, and upload blocking on failure. |
 | `src/job_agent/cover_letter_doc.py` | Builds the styled Google Doc of a cover letter in the monthly Drive folder. |
 | `src/job_agent/drive_sync.py` | Google Drive services, and the profile source sync (STAR stories, brag sheet) behind the generation entry points' freshness step. |
-| `src/job_agent/tiers.py` / `settings.py` / `doctor.py` / `resume_mirror.py` | The shared vocabulary and runtime plumbing: the tier names, runtime config read from the profile (models, limits, batch behavior), the `doctor` health checks, and the base-resume Markdown mirror rendered from the Drive PPTX. |
+| `src/job_agent/tiers.py` / `settings.py` / `doctor.py` / `resume_mirror.py` / `version.py` | The shared vocabulary and runtime plumbing: the tier names, runtime config read from the profile (models, limits, batch behavior), the `doctor` health checks, the base-resume Markdown mirror, and the running-code version shown by doctor and the UI. |
 | `app/streamlit_app.py` | The Streamlit operator console (Jobs / Add Job / Stats). |
 | `profile/` | The person's config, rubric, and source documents (gitignored). |
 | `outputs/` | Generated application materials (gitignored). |
