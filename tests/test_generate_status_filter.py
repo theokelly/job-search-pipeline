@@ -36,15 +36,12 @@ def engine(tmp_path, monkeypatch):
     monkeypatch.setattr("job_agent.config.ensure_profile_fresh", lambda profile: None)
     monkeypatch.setattr("job_agent.config.load_profile_files",
                         lambda profile=None: {"resume_versions/ai_focused.md": "resume"})
-    monkeypatch.setattr("job_agent.generation.cover_letter.generate_cover_letter",
-                        lambda *a, **k: "letter")
-    monkeypatch.setattr("job_agent.generation.resume_recommendation.generate_resume_recommendation",
-                        lambda *a, **k: "rec")
-    monkeypatch.setattr("job_agent.generation.application_answers.generate_application_answers",
-                        lambda *a, **k: "answers")
-    monkeypatch.setattr("job_agent.generation.truthfulness.check_grounding",
-                        lambda *a, **k: "ok")
-    monkeypatch.setattr("job_agent.tailor.budgets_from_markdown", lambda text: None)
+    monkeypatch.setattr("job_agent.generation.packet.generate_packet",
+                        lambda *a, **k: {"cover_letter": "letter",
+                                         "resume_recommendation": "rec",
+                                         "answers": "answers",
+                                         "grounding_check": "ok", "dropped": []})
+    monkeypatch.setattr("job_agent.tailor.editable_targets_from_markdown", lambda text: [])
     monkeypatch.setattr("job_agent.clustering.pick_canonical",
                         lambda jobs, profile: jobs[0])
 

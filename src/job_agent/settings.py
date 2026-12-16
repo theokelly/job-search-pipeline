@@ -17,7 +17,11 @@ from .tiers import STRONG_FIT, WORTH_REVIEWING
 _DEFAULT_MODELS: dict[str, Any] = {
     "prescreen": "claude-haiku-5-5",
     "score": "claude-sonnet-5-5",
-    "resume_recommendation": "claude-haiku-5-5",
+    "resume_recommendation_by_tier": {
+        STRONG_FIT: "claude-opus-5-5",
+        WORTH_REVIEWING: "claude-sonnet-5-5",
+    },
+    "resume_recommendation_default": "claude-sonnet-5-5",
     "cover_letter_by_tier": {
         STRONG_FIT: "claude-opus-5-5",
         WORTH_REVIEWING: "claude-sonnet-5-5",
@@ -75,11 +79,11 @@ def model_for(profile: dict, task: str, tier: str | None = None) -> str:
     fallback to models.cover_letter_default.
     """
     models = _section(profile, "models", _DEFAULT_MODELS)
-    if task == "cover_letter":
-        by_tier = models.get("cover_letter_by_tier") or _DEFAULT_MODELS["cover_letter_by_tier"]
+    if task in ("cover_letter", "resume_recommendation"):
+        by_tier = models.get(f"{task}_by_tier") or _DEFAULT_MODELS[f"{task}_by_tier"]
         if tier and tier in by_tier:
             return by_tier[tier]
-        return models.get("cover_letter_default") or _DEFAULT_MODELS["cover_letter_default"]
+        return models.get(f"{task}_default") or _DEFAULT_MODELS[f"{task}_default"]
     return models.get(task) or _DEFAULT_MODELS[task]
 
 

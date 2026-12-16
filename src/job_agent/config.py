@@ -45,7 +45,9 @@ GENERATION_PROFILE_FILES: tuple[str, ...] = (
     "profile/guidelines/cover_letter_principles.md",
     "profile/voice/cover_letter_examples.md",
     "profile/narrative_guidance.md",
+    "profile/canonical_constraints.md",
     "profile/accomplishments/starls.md",
+    "profile/accomplishments/brag_sheet.md",
     "profile/accomplishments/meta_performance.md",
     "profile/voice/elevator_pitch.md",
 )
@@ -283,7 +285,11 @@ _PROFILE_SPEC: dict[str, object] = {
     "models": {
         "prescreen": str,
         "score": str,
-        "resume_recommendation": str,
+        "resume_recommendation": str,  # legacy, ignored for tier routing
+        "resume_recommendation_by_tier": dict,
+        "resume_recommendation_default": str,
+        "application_answers": str,
+        "truthfulness_check": str,
         "cover_letter_by_tier": dict,
         "cover_letter_default": str,
     },

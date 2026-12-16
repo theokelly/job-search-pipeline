@@ -429,6 +429,7 @@ def tailor_resume(
     output_dir: str = typer.Argument(..., help="Application output dir, e.g. outputs/theo/2026-10-07_acme_data-scientist"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Report what would change without writing the PPTX"),
     upload: Optional[bool] = typer.Option(None, "--upload/--no-upload", help="Upload the tailored PPTX to Drive (default: tailoring.upload_to_drive)"),
+    allow_ungrounded: bool = typer.Option(False, "--allow-ungrounded", help="Explicitly tailor even when grounding did not complete"),
 ):
     """Apply resume_recommendation.md edits to a copy of the base resume PPTX.
 
@@ -440,12 +441,12 @@ def tailor_resume(
     from .tailor import tailor_from_output_dir, format_report
     try:
         report = tailor_from_output_dir(output_dir, load_profile("profile/theo.yaml"),
-                                        dry_run=dry_run, upload=upload)
+                                        dry_run=dry_run, upload=upload, allow_ungrounded=allow_ungrounded)
     except (FileNotFoundError, ValueError) as e:
         typer.echo(f"Error: {e}", err=True)
         raise typer.Exit(1)
     typer.echo(format_report(report))
-    if report["flagged"] or report.get("drive_upload_error"):
+    if not report.get("ok", False) or report.get("drive_upload_error") or report.get("drive_upload_blocked"):
         raise typer.Exit(2)
 
 
@@ -456,10 +457,10 @@ def refresh_recs(
     limit: Optional[int] = typer.Option(None, "--limit", help="Max recs to refresh"),
     user: str = typer.Option("theo", "--user"),
 ):
-    """Regenerate resume recommendations with the current (budget-aware) prompt.
+    """Regenerate evidence-first, ID-based resume recommendations.
 
-    For materials generated before the layout-budget constraints were added.
-    Dry-run first to see the count and estimated cost (Haiku, ~$0.006 each).
+    Also replaces grounding_check.md with the resume grounding result;
+    regenerate the full packet when the cover letter needs rechecking.
     """
     _bootstrap()
     import re
@@ -467,8 +468,9 @@ def refresh_recs(
     from pathlib import Path
     from .db import init_db, get_session, Job, Score, User, Application
     from .config import ensure_profile_fresh, load_profile, load_profile_files
-    from .generation.resume_recommendation import generate_resume_recommendation
-    from .tailor import budgets_from_markdown
+    from .generation.resume_recommendation import format_resume_rec, generate_resume_plan
+    from .generation.truthfulness import format_grounding_report
+    from .tailor import editable_targets_from_markdown
     from sqlmodel import select
 
     init_db()
@@ -501,8 +503,7 @@ def refresh_recs(
         if limit:
             targets = targets[:limit]
 
-        typer.echo(f"{len(targets)} recommendation(s) from the last {days} days "
-                   f"(~${len(targets) * 0.006:.2f} at Haiku rates)")
+        typer.echo(f"{len(targets)} recommendation(s) from the last {days} days")
         if dry_run:
             for app, dt in targets:
                 typer.echo(f"  {dt.date()}  {app.materials_path}")
@@ -519,10 +520,17 @@ def refresh_recs(
                 continue
             resume_text = profile_files.get("resume_base.md", "")
             try:
-                rec = generate_resume_recommendation(
-                    job, score, resume_text, profile, budgets_from_markdown(resume_text),
-                    profile_files=profile_files)
+                plan = generate_resume_plan(
+                    job, score, profile_files, profile,
+                    editable_targets_from_markdown(resume_text))
+                rec = format_resume_rec(score, plan["data"], plan["evidence_map"])
                 (Path(app.materials_path) / "resume_recommendation.md").write_text(rec)
+                grounding = {"status": plan["grounding"].get("status", "failed"),
+                             "error": plan["grounding"].get("error"),
+                             "resume": plan["grounding"], "cover": {"claims": []},
+                             "dropped_edits": plan["dropped"]}
+                (Path(app.materials_path) / "grounding_check.md").write_text(
+                    format_grounding_report(job, grounding))
                 typer.echo(f"  [{i}/{len(targets)}] refreshed {Path(app.materials_path).name}")
             except Exception as e:
                 typer.echo(f"  [{i}/{len(targets)}] ERROR {app.materials_path}: {e}")

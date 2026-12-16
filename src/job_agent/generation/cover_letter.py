@@ -1,104 +1,56 @@
+"""Cover letters from the full evidence map and career sources."""
+from __future__ import annotations
+
+import json
 import os
+from datetime import datetime, timezone
+
 import anthropic
-from ..anthropic_response import extract_response_text
-from ..db import Job, Score
+
 from .. import settings
+from ..anthropic_response import extract_response_text
+from .context import career_context, clean_job_description, score_hypotheses
+
+COVER_MAX_TOKENS = 4096
 
 
-def _select_examples(examples_text: str, score: Score, limit: int) -> str:
-    """Return the full examples block for now. Future: filter by role type."""
-    return examples_text[:limit]
-
-
-def build_cover_letter_messages(job: Job, score: Score, profile_files: dict, profile: dict) -> list[dict]:
+def build_cover_letter_messages(job, score, profile_files, profile, evidence_map=None,
+                                previous=None, flags=None):
     principles = profile_files.get("guidelines/cover_letter_principles.md", "")
-    examples_chars = settings.truncation(profile, "cover_letter_examples_chars")
-    starls_chars = settings.truncation(profile, "cover_letter_starls_chars")
-    meta_chars = settings.truncation(profile, "cover_letter_meta_quotes_chars")
-    resume_chars = settings.truncation(profile, "cover_letter_resume_chars")
-    jd_chars = settings.truncation(profile, "cover_letter_jd_chars")
-
-    examples = _select_examples(profile_files.get("voice/cover_letter_examples.md", ""), score, examples_chars)
-    narrative = profile_files.get("narrative_guidance.md", "")
-    starls = profile_files.get("accomplishments/starls.md", "")
-    meta_quotes = profile_files.get("accomplishments/meta_performance.md", "")
-    elevator_pitch = profile_files.get("voice/elevator_pitch.md", "")
-    # The single resume mirror of the live Drive base.
-    resume_text = profile_files.get("resume_base.md", "")
-
-    system_text = f"""You are writing a cover letter for a job application. Follow the principles exactly and match the voice of the examples.
-
-## Cover letter principles (MUST follow)
-{principles}
-
-## Style and voice examples (few-shot — match this tone and structure exactly)
-{examples}"""
-
-    candidate_context = f"""## Candidate narrative
-{narrative}
-
-## Elevator pitch
-{elevator_pitch}
-
-## STARL accomplishments bank (select 2-3 most relevant)
-{starls[:starls_chars]}
-
-## Third-party validation quotes (use at most one, only if it fits naturally)
-{meta_quotes[:meta_chars]}
-
-## Resume
-{resume_text[:resume_chars]}"""
-
-    from datetime import datetime, timezone
+    examples = profile_files.get("voice/cover_letter_examples.md", "")
     today = datetime.now(timezone.utc).replace(tzinfo=None).strftime("%B %Y")
-
-    job_prompt = f"""## Target role
-Company: {job.company}
-Title: {job.title}
-Location: {job.location}
-Date for letter header: {today}
-
-Job description:
-{job.description_raw[:jd_chars]}
-
-## Scoring context (use to calibrate emphasis — do not reference these notes directly)
-Positioning: {score.positioning_notes}
-Gaps to avoid over-claiming: {score.gap_assessment}
-
-## Task
-Write a complete cover letter. Hard constraints:
-- 350-430 words, 4-5 paragraphs. Hard ceiling of 430 words: the letter must fit on one printed page
-- No em dashes, no "genuinely", no bullet points, no contrast framing as a crutch
-- Open with the role + a real reason for applying (NOT "I am writing to express my interest")
-- 2 evidence paragraphs with specific numbers and named programs
-- Tie-back paragraph connecting evidence to the role's stated needs
-- Close with a forward-looking statement; mention being based in Amsterdam (and EU citizenship) in one clause only where location or work authorization is relevant. Never say the candidate is relocating: he already lives in Amsterdam.
-
-Return only the cover letter text. No preamble, no commentary."""
-
-    return [
-        {
-            "role": "user",
-            "content": [
-                {"type": "text", "text": system_text, "cache_control": {"type": "ephemeral"}},
-                {"type": "text", "text": candidate_context, "cache_control": {"type": "ephemeral"}},
-                {"type": "text", "text": job_prompt},
-            ],
-        }
-    ]
+    revision = ""
+    if previous:
+        revision = (f"\n\n## Revision required\nPrevious letter:\n{previous}\n\n"
+                    f"Grounding flags to remove or correct:\n{json.dumps(flags or [], indent=2)}")
+    return [{"role": "user", "content": [
+        {"type": "text", "text": (
+            "Write a cover letter using only supported candidate facts. "
+            "Narrative is positioning context, not evidence. A gap stays a "
+            "gap; do not rename adjacent experience with job-description "
+            "vocabulary or claim an exact arc.\n\n## Principles\n" + principles +
+            "\n\n## Full voice examples\n" + examples + "\n\n" +
+            career_context(profile_files)),
+         "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": (
+            f"## Target role\nCompany: {job.company}\nTitle: {job.title}\n"
+            f"Location: {job.location}\nDate for letter header: {today}\n\n"
+            f"### Full job description\n{clean_job_description(job.description_raw)}\n\n"
+            f"## Evidence map and withheld claims\n{json.dumps(evidence_map or {}, indent=2)}\n\n"
+            f"{score_hypotheses(score)}{revision}\n\n"
+            "Write 350-430 words, 4-5 paragraphs, no em dashes, no bullet "
+            "points in the body, specific supported evidence, and a concrete "
+            "close. Mention Amsterdam and EU citizenship only where relevant. "
+            "Return only the letter.")},
+    ]}]
 
 
-def generate_cover_letter(job: Job, score: Score, profile_files: dict, profile: dict) -> str:
-    """Generate a cover letter. Model selected per tier from profile yaml
-    (`models.cover_letter_by_tier`); falls back to `models.cover_letter_default`."""
+def generate_cover_letter(job, score, profile_files, profile, evidence_map=None,
+                          previous=None, flags=None) -> str:
     client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
-    model = settings.model_for(profile, "cover_letter", tier=score.tier)
-    messages = build_cover_letter_messages(job, score, profile_files, profile)
-
     response = client.messages.create(
-        model=model,
-        max_tokens=2048,
-        messages=messages,
-    )
-
+        model=settings.model_for(profile, "cover_letter", tier=score.tier),
+        max_tokens=COVER_MAX_TOKENS,
+        messages=build_cover_letter_messages(
+            job, score, profile_files, profile, evidence_map, previous, flags))
     return extract_response_text(response)

@@ -38,12 +38,9 @@ def score_one(job_id: str, user_id: int, profile_path: str = PROFILE_PATH_DEFAUL
 def generate_one(job_id: str, user_id: int, profile_path: str = PROFILE_PATH_DEFAULT) -> Path:
     """Generate materials for a single job (used by Streamlit)."""
     from ..config import ensure_profile_fresh, load_profile, load_profile_files
-    from ..generation.cover_letter import generate_cover_letter
-    from ..generation.resume_recommendation import generate_resume_recommendation
-    from ..generation.application_answers import generate_application_answers
-    from ..generation.truthfulness import check_grounding
+    from ..generation.packet import generate_packet
     from ..output import write_outputs
-    from ..tailor import budgets_from_markdown
+    from ..tailor import editable_targets_from_markdown
     from sqlmodel import select
 
     profile = load_profile(profile_path)
@@ -60,22 +57,12 @@ def generate_one(job_id: str, user_id: int, profile_path: str = PROFILE_PATH_DEF
             .order_by(Score.scored_at.desc())
         ).first()
         resume_text = profile_files.get("resume_base.md", "")
-        cover_letter = generate_cover_letter(job, s, profile_files, profile)
-        resume_rec = generate_resume_recommendation(
-            job, s, resume_text, profile, budgets_from_markdown(resume_text),
-            profile_files=profile_files)
-        try:
-            answers = generate_application_answers(job, profile, resume_text)
-        except Exception:
-            answers = "# Application answers\n\nGeneration failed — fill in manually.\n"
-        grounding = check_grounding(
-            job, s, cover_letter, resume_text,
-            profile_files.get("accomplishments/starls.md", ""), profile)
-        rec_grounding = check_grounding(
-            job, s, resume_rec, resume_text,
-            profile_files.get("accomplishments/starls.md", ""), profile,
-            document_label="Resume recommendation")
-        grounding = grounding + "\n\n---\n\n" + rec_grounding
+        packet = generate_packet(job, s, profile_files, profile,
+                                 editable_targets_from_markdown(resume_text))
+        cover_letter = packet["cover_letter"]
+        resume_rec = packet["resume_recommendation"]
+        answers = packet["answers"]
+        grounding = packet["grounding_check"]
         out_dir = write_outputs(job, s, cover_letter, resume_rec,
                                 application_answers=answers, grounding_check=grounding,
                                 user_slug=user_slug)

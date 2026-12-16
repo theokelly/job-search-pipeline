@@ -1,61 +1,23 @@
-"""Tests for the application-answers generator: known-answer merging and prompt building."""
 from job_agent.db import Job
 from job_agent.generation.application_answers import (
-    STANDARD_QUESTIONS,
-    _known_answers,
-    build_application_answers_messages,
-)
-from job_agent.config import validate_profile
+    explicit_questions, generate_application_answers, standard_answers)
 
 
-def _job() -> Job:
-    return Job(
-        id="x", source="manual", company="Acme", title="Data Lead",
-        location="Amsterdam", url="https://example.com",
-        description_raw="We are hiring a Data Lead. Screening: do you have dbt experience?",
-        status="active",
-    )
+def _job(jd="A role."):
+    return Job(id="x", source="manual", company="Acme", title="Lead",
+               location="Amsterdam", url="", description_raw=jd, status="active")
 
 
-def test_standard_question_keys_match_config_spec():
-    """Every STANDARD_QUESTIONS key must be a valid application_answers yaml key."""
-    profile = validate_profile({
-        "application_answers": {key: "test" for key, _ in STANDARD_QUESTIONS},
-    })
-    assert set(profile["application_answers"]) == {key for key, _ in STANDARD_QUESTIONS}
+def test_standard_answers_deterministic_and_salary_todo(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    profile = {"application_answers": {"salary_expectation": "999999",
+                                       "salary_guidance": "decide per role",
+                                       "languages": "English"}}
+    out = generate_application_answers(_job(), profile, "resume")
+    assert "999999" not in out and "TODO" in out and "decide per role" in out
+    assert "English" in standard_answers(_job(), profile)
 
 
-def test_known_answers_defaults_and_overrides():
-    # Empty profile: pipeline-known facts fill in
-    answers = _known_answers({})
-    assert answers["location"] == "Amsterdam, Netherlands"
-    assert "EU citizen" in answers["work_authorization"]
-    assert "No" in answers["visa_sponsorship"]
-    # User yaml wins over defaults
-    answers = _known_answers({"application_answers": {"location": "Rotterdam, Netherlands"}})
-    assert answers["location"] == "Rotterdam, Netherlands"
-    # Empty-string yaml values are treated as unanswered
-    answers = _known_answers({"application_answers": {"salary_expectation": ""}})
-    assert not answers.get("salary_expectation")
-
-
-def test_prompt_marks_missing_answers_todo():
-    profile = {"application_answers": {"salary_expectation": "EUR 120k"}}
-    messages = build_application_answers_messages(_job(), profile, "resume text")
-    text = messages[0]["content"]
-    assert "notice_period" in text  # listed as not provided
-    assert "TODO" in text
-    assert "EUR 120k" in text  # known answer passed through verbatim
-
-
-def test_prompt_extracts_job_screening_questions():
-    profile = {}
-    messages = build_application_answers_messages(_job(), profile, "resume text")
-    text = messages[0]["content"]
-    assert "dbt experience" in text  # JD surfaced for job-specific questions
-
-
-def test_prompt_never_asks_model_to_invent():
-    messages = build_application_answers_messages(_job(), {}, "resume text")
-    text = messages[0]["content"]
-    assert "Never invent" in text
+def test_explicit_questions_only():
+    assert explicit_questions(_job("About us.\nWhat system do you run?\nApply now")) == [
+        "What system do you run?"]

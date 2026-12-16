@@ -15,7 +15,8 @@ from job_agent.tiers import STRONG_FIT, WORTH_REVIEWING
 def test_model_defaults_on_empty_profile():
     assert settings.model_for({}, "prescreen") == "claude-haiku-5-5"
     assert settings.model_for({}, "score") == "claude-sonnet-5-5"
-    assert settings.model_for({}, "resume_recommendation") == "claude-haiku-5-5"
+    assert settings.model_for({}, "resume_recommendation") == "claude-sonnet-5-5"
+    assert settings.model_for({}, "resume_recommendation", tier=STRONG_FIT) == "claude-opus-5-5"
     assert settings.model_for({}, "application_answers") == "claude-haiku-5-5"
     assert settings.model_for({}, "truthfulness_check") == "claude-haiku-5-5"
 

@@ -1,9 +1,7 @@
-"""Generation stage: cover letter + resume recommendation (Opus).
+"""Generation stage: evidence-first cover letter + resume edits.
 
-Runs for Strong Fit by default (configurable tiers). Also produces cheap
-Haiku assists per application: pre-drafted application-form answers
-(`answers.md`) and a grounding check on the cover letter
-(`grounding_check.md`). Cluster-aware: generates once per cluster for the
+Runs for Strong Fit by default (configurable tiers). Full evidence,
+structured grounding, deterministic standard answers, and ID-based edits. Cluster-aware: generates once per cluster for the
 canonical posting and links sibling Applications to the same materials
 directory.
 
@@ -51,12 +49,9 @@ def run_generate(
     of (job, score, out_dir) tuples. Jobs already marked applied / rejected /
     not pursuing are skipped unless force_all_status is set."""
     from ..config import ensure_profile_fresh, load_profile, load_profile_files
-    from ..generation.cover_letter import generate_cover_letter
-    from ..generation.resume_recommendation import generate_resume_recommendation
-    from ..generation.application_answers import generate_application_answers
-    from ..generation.truthfulness import check_grounding
+    from ..generation.packet import generate_packet
     from ..output import write_outputs
-    from ..tailor import budgets_from_markdown
+    from ..tailor import editable_targets_from_markdown
     from sqlmodel import select
 
     target_tiers = [t.strip() for t in tiers.split(",")]
@@ -154,29 +149,15 @@ def run_generate(
             resume_text = profile_files.get("resume_base.md", "")
 
             try:
-                cover_letter = generate_cover_letter(canonical, canonical_score, profile_files, profile)
-                dropped_recs: list = []
-                resume_rec = generate_resume_recommendation(
-                    canonical, canonical_score, resume_text, profile,
-                    budgets_from_markdown(resume_text),
-                    profile_files=profile_files, dropped=dropped_recs)
-                for d in dropped_recs:
-                    echo(f"  [grounding] dropped resume edit — {d}")
-                # Cheap Haiku assists: pre-drafted form answers + grounding
-                # check on the letter. Neither blocks the pipeline on failure.
-                try:
-                    answers = generate_application_answers(canonical, profile, resume_text)
-                except Exception as e:
-                    echo(f"  [answers] {canonical.company} — {canonical.title}: {e}")
-                    answers = "# Application answers\n\nGeneration failed — fill in manually.\n"
-                grounding = check_grounding(
-                    canonical, canonical_score, cover_letter, resume_text,
-                    profile_files.get("accomplishments/starls.md", ""), profile)
-                rec_grounding = check_grounding(
-                    canonical, canonical_score, resume_rec, resume_text,
-                    profile_files.get("accomplishments/starls.md", ""), profile,
-                    document_label="Resume recommendation")
-                grounding = grounding + "\n\n---\n\n" + rec_grounding
+                packet = generate_packet(
+                    canonical, canonical_score, profile_files, profile,
+                    editable_targets_from_markdown(resume_text))
+                cover_letter = packet["cover_letter"]
+                resume_rec = packet["resume_recommendation"]
+                answers = packet["answers"]
+                grounding = packet["grounding_check"]
+                for d in packet["dropped"]:
+                    echo(f"  [grounding] dropped resume edit: {d}")
                 out_dir = write_outputs(canonical, canonical_score, cover_letter, resume_rec,
                                         application_answers=answers, grounding_check=grounding,
                                         user_slug=user_slug)
