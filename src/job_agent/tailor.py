@@ -442,19 +442,17 @@ def _grounding_filter(edits: list[dict], profile: dict) -> tuple[list[dict], lis
     profile source materials (protects recommendation files written before
     the generation gate existed, or edited by hand).
 
-    Returns (kept_edits, skip_entries). Fail-open: any problem loading the
-    corpus returns the edits untouched — the tailor must never break on this.
+    Returns (kept_edits, skip_entries). Text edits fail closed when the
+    grounding corpus is unavailable; reorders add no claims and may proceed.
     """
     try:
         from .config import ensure_profile_fresh, load_profile_files
         from .generation.claim_check import build_corpus, check_edit
         ensure_profile_fresh(profile)
         files = load_profile_files()
-        if not files:
-            return edits, []
         corpus = build_corpus(list(files.values()))
         if not corpus.index:
-            return edits, []
+            raise ValueError("grounding corpus is empty")
         kept, skips = [], []
         for edit in edits:
             flags = []
@@ -474,8 +472,17 @@ def _grounding_filter(edits: list[dict], profile: dict) -> tuple[list[dict], lis
             else:
                 kept.append(edit)
         return kept, skips
-    except Exception:
-        return edits, []
+    except Exception as e:
+        kept, skips = [], []
+        for edit in edits:
+            if edit.get("operation", "replace") == "reorder":
+                kept.append(edit)
+            else:
+                skips.append({"section": edit.get("section", ""),
+                              "operation": edit.get("operation", "replace"),
+                              "status": "skipped",
+                              "detail": f"grounding check unavailable: {e}"})
+        return kept, skips
 
 
 # ---------------------------------------------------------------------------

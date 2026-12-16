@@ -3,7 +3,7 @@ import job_agent.generation.resume_recommendation as mod
 from job_agent.db import Job, Score
 from job_agent.generation.context import clean_job_description
 from job_agent.generation.resume_recommendation import (
-    RESUME_TOOL, build_resume_rec_messages, generate_resume_plan, validate_edits)
+    RESUME_TOOL, build_resume_rec_messages, generate_resume_plan, validate_edits, validate_evidence_map)
 
 RESUME = """## Header
 
@@ -94,3 +94,16 @@ def test_zero_edit_plan(monkeypatch):
     plan = generate_resume_plan(_job(), _score(), FILES, {}, _targets())
     assert plan["data"]["edits"] == []
     assert plan["grounding"]["status"] == "completed"
+
+
+def test_evidence_map_quotes_are_exact_or_gap():
+    out = validate_evidence_map({"requirements": [
+        {"requirement": "AI", "status": "supported",
+         "source_quotes": ["Ran a 13-user pilot across 4 functions.", "invented"],
+         "withheld_claims": []},
+        {"requirement": "Domain", "status": "partial",
+         "source_quotes": ["not in sources"], "withheld_claims": []}],
+        "withheld_claims": ["scaled"]}, FILES)
+    assert out["requirements"][0]["source_quotes"] == [
+        "Ran a 13-user pilot across 4 functions."]
+    assert out["requirements"][1]["status"] == "gap"

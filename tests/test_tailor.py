@@ -268,6 +268,7 @@ def test_tailor_from_output_dir_drive_base(monkeypatch, tmp_path):
         _sh.copy(str(src), str(dest))
         return dest
     monkeypatch.setattr(tailor_mod, "download_base_pptx", fake_download)
+    monkeypatch.setattr(tailor_mod, "_grounding_filter", lambda edits, profile: (edits, []))
 
     drive = _FakeDrive()
     monkeypatch.setattr(ds, "get_google_services", lambda profile: (drive, None))
@@ -305,3 +306,53 @@ def test_zero_edits_readback_ok(tmp_path):
     src = _make_pptx(tmp_path / "src.pptx", ["Alpha"])
     report = apply_edits(src, [], tmp_path / "o.pptx")
     assert report["ok"] is True and report["readback_errors"] == []
+
+
+def _driver_dir(tmp_path, edits, status="completed"):
+    out_dir = tmp_path / "app"
+    out_dir.mkdir(exist_ok=True)
+    (out_dir / "resume_recommendation.md").write_text(
+        "```json job-agent-resume-edits\n" + json.dumps(
+            {"schema_version": 2, "edits": edits}) + "\n```\n")
+    (out_dir / "grounding_check.md").write_text(
+        "```json job-agent-grounding\n" + json.dumps({"status": status}) + "\n```\n")
+    return out_dir
+
+
+def _fake_base(monkeypatch, tmp_path):
+    from job_agent import tailor as tailor_mod
+    src = tmp_path / "base.pptx"
+    _make_pptx(src, ["Alpha", "Gamma"])
+    def fake_download(profile, dest):
+        import shutil
+        shutil.copy(str(src), str(dest))
+        return dest
+    monkeypatch.setattr(tailor_mod, "download_base_pptx", fake_download)
+    return tailor_mod
+
+
+def test_failed_grounding_refused_unless_explicit_override(monkeypatch, tmp_path):
+    tailor_mod = _fake_base(monkeypatch, tmp_path)
+    out_dir = _driver_dir(tmp_path, [], status="failed")
+    profile = {"tailoring": {"base_pptx_drive_id": "base-1"}}
+    with pytest.raises(ValueError, match="grounding check did not complete"):
+        tailor_mod.tailor_from_output_dir(out_dir, profile, upload=False)
+    report = tailor_mod.tailor_from_output_dir(
+        out_dir, profile, upload=False, allow_ungrounded=True)
+    assert report["ok"] is True and (out_dir / "resume_tailored.pptx").exists()
+
+
+def test_upload_blocked_on_match_failure(monkeypatch, tmp_path):
+    tailor_mod = _fake_base(monkeypatch, tmp_path)
+    monkeypatch.setattr(tailor_mod, "_grounding_filter", lambda edits, profile: (edits, []))
+    monkeypatch.setattr(tailor_mod, "upload_tailored_pptx",
+                        lambda *a: (_ for _ in ()).throw(AssertionError("uploaded")))
+    out_dir = _driver_dir(tmp_path, [{
+        "operation": "replace", "target_id": "x.bullet1", "section": "S",
+        "expected_original": "Missing", "suggested": "New", "budget": 50}])
+    profile = {"tailoring": {"base_pptx_drive_id": "base-1",
+                              "output_parent_folder_id": "parent-1",
+                              "upload_to_drive": True}}
+    report = tailor_mod.tailor_from_output_dir(out_dir, profile)
+    assert report["ok"] is False and "drive_upload_blocked" in report
+    assert (out_dir / "resume_tailored.pptx").exists()

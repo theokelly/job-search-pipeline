@@ -53,10 +53,16 @@ def standard_answers(job, profile) -> str:
 
 
 def explicit_questions(job) -> list[str]:
+    """Substantive candidate questions, not rhetorical posting copy."""
+    starts = ("what ", "how ", "why ", "describe ", "tell ", "share ",
+              "please ", "which ", "when have you", "where have you")
     questions = []
     for line in clean_job_description(job.description_raw).splitlines():
         line = line.strip(" -")
-        if line.endswith("?") and 15 <= len(line) <= 300:
+        low = line.lower()
+        if (line.endswith("?") and 15 <= len(line) <= 300
+                and low.startswith(starts)
+                and not any(x in low for x in ("salary", "compensation"))):
             questions.append(line)
     return list(dict.fromkeys(questions))
 

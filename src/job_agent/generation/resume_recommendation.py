@@ -99,8 +99,26 @@ def build_evidence_map(job, score, profile_files, profile) -> dict:
         "copied from the factual sources. Gaps need no quotes. Name claims "
         "that must be withheld, especially strengthened scale, domain, "
         "production, compliance, or ownership claims. Do not draft edits.")
-    return _tool_call(profile, score, _base_messages(job, score, profile_files, task),
-                      EVIDENCE_TOOL)
+    return validate_evidence_map(
+        _tool_call(profile, score, _base_messages(job, score, profile_files, task),
+                   EVIDENCE_TOOL), profile_files)
+
+
+def validate_evidence_map(evidence_map, profile_files) -> dict:
+    """Keep only exact source quotes; unsupported items become gaps."""
+    sources = fact_sources(profile_files)
+    out = dict(evidence_map or {})
+    requirements = []
+    for raw in out.get("requirements") or []:
+        item = dict(raw)
+        item["source_quotes"] = [q for q in item.get("source_quotes") or []
+                                 if quote_is_exact(q, sources)]
+        if item.get("status") in ("supported", "partial") and not item["source_quotes"]:
+            item["status"] = "gap"
+        requirements.append(item)
+    out["requirements"] = requirements
+    out["withheld_claims"] = list(out.get("withheld_claims") or [])
+    return out
 
 
 def _edits_call(job, score, profile_files, profile, targets, evidence_map, correction=""):
