@@ -66,3 +66,14 @@ targeting evolves, labels need re-review — a case that starts failing
 may be a regression, or may be the label going stale. Keep the set
 small enough that re-labeling is cheap, and record label changes in
 the builder when they happen.
+
+
+## Generation replay
+
+Personal generation cases stay outside git (for example under `data/`).
+Each case records withheld claims, evidence that must be available in the
+full context, and whether an introduction edit is expected. Replays write
+to isolated directories, never live packets or application state, and are
+judged by accepted edits, dropped or flagged edits, grounding completion,
+exact paragraph targeting, read-back, and remaining overclaims. Unit tests
+cover the mechanical gates; they do not establish packet quality alone.

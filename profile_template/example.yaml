@@ -496,8 +496,6 @@ profile_sync:
   - drive_id: YOUR_GOOGLE_DRIVE_ID
     local_path: profile/voice/elevator_pitch.md
 tailoring:
-  pptx_map:
-    ai_focused: profile/resume_versions/yourname_CV_Amsterdam.pptx
   base_pptx_drive_id: YOUR_GOOGLE_DRIVE_ID
   output_parent_folder_id: YOUR_GOOGLE_DRIVE_ID
   upload_to_drive: true
