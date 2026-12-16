@@ -95,6 +95,22 @@ def test_collect_prescreen_results(monkeypatch):
     assert out[1][2] == "REJECT - IC role"
 
 
+def test_collect_prescreen_ignores_thinking_and_joins_text(monkeypatch):
+    jobs = {"prescreen_a1": _job("a1")}
+    entries = [_entry("prescreen_a1", blocks=[
+        SimpleNamespace(type="thinking", thinking="private"),
+        _text_block("APPROVE - "),
+        _text_block("strong fit"),
+    ])]
+    monkeypatch.setattr(batches, "iter_results", lambda bid: iter(entries))
+
+    out = batches.collect_prescreen_results("batch_123", jobs)
+
+    assert [(j.id, ok, reason) for j, ok, reason in out] == [
+        ("a1", True, "APPROVE - strong fit")
+    ]
+
+
 def test_collect_prescreen_batch_error_becomes_reject(monkeypatch):
     jobs = {"prescreen_a1": _job("a1")}
     entries = [_entry("prescreen_a1", result_type="errored")]

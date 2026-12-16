@@ -1,4 +1,8 @@
 """Tests for the truthfulness gate: prompt building and fail-safe behavior."""
+from types import SimpleNamespace
+
+from anthropic.types import TextBlock, ThinkingBlock
+
 from job_agent.db import Job, Score
 from job_agent.generation.truthfulness import (
     build_grounding_check_messages,
@@ -79,3 +83,26 @@ def test_agent_stance_in_checker_rules():
     assert "autonomous agent systems" in text
     assert "must not be flagged" in text
     assert "personal projects" in text
+
+
+def test_check_ignores_thinking_and_joins_text_blocks(monkeypatch):
+    """A thinking block may precede the report, and the report may span blocks."""
+    import job_agent.generation.truthfulness as mod
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    response = SimpleNamespace(content=[
+        ThinkingBlock(type="thinking", thinking="checking", signature="sig"),
+        TextBlock(type="text", text="# Grounding check — Acme, Data Lead\n\n**Verdict:** PASS\n"),
+        TextBlock(type="text", text="\n## Flagged claims\nNone — all claims are grounded.\n"),
+    ])
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            self.messages = SimpleNamespace(create=lambda **kwargs: response)
+
+    monkeypatch.setattr(mod.anthropic, "Anthropic", FakeClient)
+    report = check_grounding(_job(), _score(), "letter", "resume", "starls", {})
+    assert report == (
+        "# Grounding check — Acme, Data Lead\n\n**Verdict:** PASS\n"
+        "\n## Flagged claims\nNone — all claims are grounded.\n"
+    )

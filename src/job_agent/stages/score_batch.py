@@ -8,6 +8,7 @@ builders and result collectors themselves live in job_agent.batches.
 from datetime import datetime, timezone
 from typing import Callable
 
+from ..anthropic_response import extract_response_text
 from ._common import (
     PROFILE_PATH_DEFAULT, NARRATIVE_PATH, _default_echo, _replicate_score, init_db, get_session, get_or_create_meta, Job, Score, User, clustering,
 )
@@ -161,11 +162,7 @@ def fetch_prescreen_batch(
             job = session.get(Job, job_id)
             if not job:
                 continue
-            text = ""
-            for block in entry.result.message.content:
-                if getattr(block, "type", None) == "text":
-                    text = block.text
-                    break
+            text = extract_response_text(entry.result.message, required=False)
             approved, reason = parse_prescreen_response(text)
             meta = get_or_create_meta(session, job_id, db_user.id)
             meta.prescreen_status = "approved" if approved else "rejected"

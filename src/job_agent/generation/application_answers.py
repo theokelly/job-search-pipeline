@@ -9,6 +9,7 @@ Runs on Haiku — costs a fraction of a cent per application.
 """
 import os
 import anthropic
+from ..anthropic_response import extract_response_text
 from ..db import Job
 from .. import settings
 
@@ -110,4 +111,4 @@ def generate_application_answers(job: Job, profile: dict, resume_text: str) -> s
         max_tokens=1024,
         messages=messages,
     )
-    return response.content[0].text
+    return extract_response_text(response)

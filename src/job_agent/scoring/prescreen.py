@@ -8,6 +8,7 @@ filter (loosen geography, add reject signals), edit yaml only.
 """
 import os
 import anthropic
+from ..anthropic_response import extract_response_text
 from ..db import Job
 from .. import settings
 
@@ -66,7 +67,7 @@ def prescreen_job(job: Job, profile: dict) -> tuple[bool, str]:
         messages=[{"role": "user", "content": prompt}],
     )
 
-    text = response.content[0].text.strip()
+    text = extract_response_text(response).strip()
     approved = text.upper().startswith("APPROVE")
     return approved, text
 

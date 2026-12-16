@@ -18,6 +18,7 @@ from typing import Callable, Iterable
 import anthropic
 
 from . import settings
+from .anthropic_response import extract_response_text
 from .db import Job, Score
 from .scoring.prompt import build_scoring_messages, SCORE_TOOL
 from .scoring.prescreen import build_prescreen_prompt, parse_prescreen_response
@@ -137,12 +138,7 @@ def collect_prescreen_results(batch_id: str, jobs_by_id: dict[str, Job]) -> list
         if result.type != "succeeded":
             out.append((job, False, f"REJECT - batch error: {result.type}"))
             continue
-        message = result.message
-        text = ""
-        for block in message.content:
-            if getattr(block, "type", None) == "text":
-                text = block.text
-                break
+        text = extract_response_text(result.message, required=False)
         approved, reason = parse_prescreen_response(text)
         out.append((job, approved, reason))
     return out

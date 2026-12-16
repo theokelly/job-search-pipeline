@@ -407,6 +407,7 @@ Only `active` jobs flow through scoring and generation. The UI loads `active` jo
 | `src/job_agent/scoring/` | Prescreen (Haiku) + score (Sonnet) prompts and logic. |
 | `src/job_agent/generation/` | Cover letter, resume recommendation, application answers, and the claim/grounding checks on them. |
 | `src/job_agent/batches.py` | Anthropic Batches API submit/poll/collect helpers. |
+| `src/job_agent/anthropic_response.py` | Shared Anthropic response parsing: joins text blocks and ignores thinking/tool blocks. |
 | `src/job_agent/db.py` | SQLModel schema + session helpers. |
 | `src/job_agent/queries.py` | Pure DB queries behind the UI's read models (job list, job detail, stats), unit-tested; the app renders and caches them. |
 | `src/job_agent/mutations.py` | The UI's write actions: application-status tracking (applied cluster-wide, so siblings stay consistent) and manual job saves. |

@@ -1,5 +1,6 @@
 import os
 import anthropic
+from ..anthropic_response import extract_response_text
 from ..db import Job, Score
 from .. import settings
 
@@ -100,4 +101,4 @@ def generate_cover_letter(job: Job, score: Score, profile_files: dict, profile: 
         messages=messages,
     )
 
-    return response.content[0].text
+    return extract_response_text(response)

@@ -9,6 +9,7 @@ blocked, in keeping with the assistive-not-autonomous design.
 """
 import os
 import anthropic
+from ..anthropic_response import extract_response_text
 from ..db import Job, Score
 from .. import settings
 
@@ -90,7 +91,7 @@ def check_grounding(
             max_tokens=1024,
             messages=messages,
         )
-        return response.content[0].text
+        return extract_response_text(response)
     except Exception as e:
         return (
             f"# Grounding check — {job.company}, {job.title}\n\n"
