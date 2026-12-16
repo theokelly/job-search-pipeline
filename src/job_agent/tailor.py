@@ -9,132 +9,142 @@ removes the mechanical toil, not the judgment.
 
 from __future__ import annotations
 
-import difflib
+import json
 import re
 from pathlib import Path
 
 from pptx import Presentation
 
 MOVE_FIRST = "__FIRST__"
-MATCH_THRESHOLD = 0.8
 OVERFLOW_HEADROOM = 1.1  # flag a text frame that grows more than 10%
 
 
 # ---------------------------------------------------------------------------
-# Recommendation parsing
+# Recommendation parsing and stable editable targets
 # ---------------------------------------------------------------------------
 
-_LABEL_FIELDS = {
-    "Original": "original",
-    "Suggested": "suggested",
-    "Move": "original",
-    "After": "suggested",
-    "Why": "reason",
-}
+RESUME_JSON_FENCE = "job-agent-resume-edits"
+GROUNDING_JSON_FENCE = "job-agent-grounding"
 
-_VERSION_RE = re.compile(r"\*\*([^*]+?):\*\*\s*(.+)")
-_HEADER_RE = re.compile(r"\*\*(.+?)\*\*")
-_ITEM_RE = re.compile(r"-\s+\*\*(.+?)\*\*:?\s?(.*)")
+
+def _fenced_json(text: str, label: str) -> dict | None:
+    m = re.search(r"```json " + re.escape(label) + r"\s*\n(.*?)\n```", text or "", re.S)
+    if not m:
+        return None
+    return json.loads(m.group(1))
 
 
 def parse_recommendation(md_text: str) -> tuple[str | None, list[dict]]:
-    """Parse resume_recommendation.md into (version, edits).
+    """Parse a v2 ID-based recommendation.
 
-    Each edit: {operation, section, original, suggested, reason}.
-    operation is 'replace' or 'reorder' (Move/After labels).
+    Legacy free-text recommendations are refused rather than fuzzy-matched:
+    that fallback wrote introductions into short sidebar fields. Regenerate
+    the packet so edits carry stable target IDs and expected originals.
     """
-    version: str | None = None
-    edits: list[dict] = []
-    current: dict | None = None
-    field: str | None = None
+    data = _fenced_json(md_text, RESUME_JSON_FENCE)
+    if data is None:
+        raise ValueError(
+            "legacy resume recommendation has no stable target IDs; "
+            "regenerate materials before tailoring")
+    if data.get("schema_version") != 2:
+        raise ValueError("unsupported resume recommendation schema; regenerate materials")
+    return None, list(data.get("edits") or [])
 
-    for raw in md_text.split("\n"):
-        stripped = raw.strip()
 
-        m = _VERSION_RE.fullmatch(stripped)
-        if m and m.group(1).strip().lower() == "resume version":
-            version = m.group(2).strip()
-            field = None
+def grounding_status(text: str) -> dict | None:
+    try:
+        return _fenced_json(text, GROUNDING_JSON_FENCE)
+    except (ValueError, json.JSONDecodeError):
+        return None
+
+
+def _slug_id(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-") or "section"
+
+
+def _strip_md(text: str) -> str:
+    return text.strip().strip("*").strip()
+
+
+def editable_targets_from_markdown(resume_text: str) -> list[dict]:
+    """Stable logical paragraph targets from the resume mirror.
+
+    IDs are structural (section/subsection/index), never model-invented.
+    Headline and tech-stack values repeat on both pages of the reference
+    deck, so they are marked duplicate_ok; every other target must resolve
+    to exactly one PPTX paragraph.
+    """
+    targets: list[dict] = []
+    section = ""
+    subsection = ""
+    counters: dict[str, int] = {}
+    header_seen = 0
+
+    def add(target_id, sec, original, budget=None, duplicate_ok=False, kind="paragraph"):
+        original = original.strip()
+        if not original or any(t["target_id"] == target_id for t in targets):
+            return
+        targets.append({
+            "target_id": target_id, "section": sec, "original": original,
+            "budget": budget if budget is not None else len(original),
+            "duplicate_ok": duplicate_ok, "kind": kind,
+            # Compatibility for callers that still call these budgets.
+            "locator": target_id,
+        })
+
+    for raw in (resume_text or "").splitlines():
+        line = raw.strip()
+        if line.startswith("## "):
+            section = line[3:].strip(); subsection = ""; continue
+        if line.startswith("### "):
+            subsection = line[4:].split("|")[0].strip(); continue
+        if not line or line.startswith((">", "# ")):
             continue
-
-        m = _HEADER_RE.fullmatch(stripped)
-        if m:
-            inner = m.group(1).strip()
-            if inner.endswith(":"):
-                field = None
-                continue
-            current = {"operation": "replace", "section": inner,
-                       "original": "", "suggested": "", "reason": ""}
-            edits.append(current)
-            field = None
+        sec_id = _slug_id(section)
+        if section == "Header" and line.startswith("**"):
+            header_seen += 1
+            if header_seen == 2:
+                text = _strip_md(line)
+                add("header.headline", section, text, budget=max(42, len(text)),
+                    duplicate_ok=True, kind="headline")
             continue
-
-        m = _ITEM_RE.match(stripped)
-        if m and current is not None:
-            label, value = m.group(1).strip().rstrip(":"), m.group(2).strip()
-            key = _LABEL_FIELDS.get(label)
-            if label in ("Move", "After"):
-                current["operation"] = "reorder"
-            if key:
-                current[key] = value
-                field = key
-            else:
-                field = None
+        if section == "Introduction" and not line.startswith(("-", "*")):
+            counters[sec_id] = counters.get(sec_id, 0) + 1
+            add(f"introduction.p{counters[sec_id]}", section, line, kind="introduction")
             continue
-
-        if current is not None and field:
-            if stripped == "":
-                current[field] += "\n"
-            elif raw.startswith(("  ", "\t")):
-                sep = "" if current[field].endswith("\n") else " "
-                current[field] += sep + stripped
-            else:
-                field = None
+        if section in ("Work Experience", "Early Career"):
+            sub = _slug_id(subsection)
+            if line.startswith("- "):
+                key = f"{sec_id}.{sub}.bullet"
+                counters[key] = counters.get(key, 0) + 1
+                add(f"{key}{counters[key]}", f"{section} | {subsection}",
+                    line[2:].strip(), kind="bullet")
+            elif line.startswith("**Tech:**"):
+                text = "Tech: " + line[len("**Tech:**"):].strip()
+                add(f"{sec_id}.{sub}.tech", f"{section} | {subsection}", text,
+                    budget=len(text) + 20, kind="tech")
             continue
+        if section.startswith("Tech Stack") and line.startswith("- **"):
+            m = re.match(r"- \*\*(.+?):\*\*\s*(.+)", line)
+            if m:
+                label, value = m.groups()
+                add(f"tech-stack.{_slug_id(label)}", section, value,
+                    budget=len(value) + 20, duplicate_ok=True, kind="tech_stack")
+            continue
+        if section == "Selected Project":
+            counters[sec_id] = counters.get(sec_id, 0) + 1
+            add(f"selected-project.p{counters[sec_id]}", section, _strip_md(line),
+                kind="project")
+            continue
+        if section == "Education" and not line.startswith("**"):
+            counters[sec_id] = counters.get(sec_id, 0) + 1
+            add(f"education.p{counters[sec_id]}", section, line, kind="education")
+    return targets
 
-    for e in edits:
-        for k in ("original", "suggested", "reason"):
-            e[k] = e[k].strip()
-        if e["suggested"] == MOVE_FIRST and e["operation"] != "reorder":
-            # The tool schema documents suggested='__FIRST__' as "move to the
-            # top of its section"; models often emit it under a replace op —
-            # honor the intent as a reorder instead of writing it literally.
-            e["operation"] = "reorder"
-    edits = [e for e in edits if e["suggested"] or e["original"]]
-    return version, edits
-
-
-# ---------------------------------------------------------------------------
-# Layout budgets (from the resume markdown the LLM saw)
-# ---------------------------------------------------------------------------
 
 def budgets_from_markdown(resume_text: str) -> list[dict]:
-    """Character budgets per editable text, derived from the resume markdown.
-
-    Budget = current character count: a replacement within budget cannot
-overflow its text frame, because the original fits. Reorders need no
-    budget since the text content is unchanged.
-    """
-    budgets: list[dict] = []
-    section: str | None = None
-    company: str | None = None
-    counters: dict[str, int] = {}
-    for raw in resume_text.split("\n"):
-        s = raw.strip()
-        if s.startswith("## "):
-            section = s[3:].strip()
-            company = None
-        elif s.startswith("### ") and section in ("Work Experience", "Early Career"):
-            company = s[4:].split("|")[0].strip()
-        elif section == "Introduction" and s and not s.startswith(("#", "-", ">", "*")):
-            budgets.append({"locator": "Introduction", "original": s, "budget": len(s)})
-        elif section in ("Work Experience", "Early Career") and s.startswith("- "):
-            bullet = s[2:].strip()
-            where = f"{section} | {company}" if company else section
-            counters[where] = counters.get(where, 0) + 1
-            budgets.append({"locator": f"{where} bullet {counters[where]}",
-                            "original": bullet, "budget": len(bullet)})
-    return budgets
+    """Backward-compatible name; now returns full stable targets."""
+    return editable_targets_from_markdown(resume_text)
 
 
 # ---------------------------------------------------------------------------
@@ -152,12 +162,6 @@ def _iter_paragraphs(prs):
                 continue
             for para in shape.text_frame.paragraphs:
                 yield shape, para
-
-
-def _similarity(a: str, b: str) -> float:
-    if a in b or b in a:
-        return 0.95
-    return difflib.SequenceMatcher(None, a, b).ratio()
 
 
 def _replace_paragraph_text(para, new_text: str) -> None:
@@ -202,143 +206,130 @@ def _move_paragraph_after(para, para_after, text_frame) -> None:
         para_after._p.addnext(p_el)
 
 
+def _paragraph_records(prs):
+    records = []
+    for slide_idx, slide in enumerate(prs.slides):
+        for shape_idx, shape in enumerate(slide.shapes):
+            if not shape.has_text_frame:
+                continue
+            for para_idx, para in enumerate(shape.text_frame.paragraphs):
+                records.append({
+                    "slide": slide_idx, "shape_index": shape_idx,
+                    "shape_id": shape.shape_id, "para_index": para_idx,
+                    "shape": shape, "para": para,
+                    "shape_key": (slide_idx, shape_idx, shape.shape_id),
+                })
+    return records
+
+
+def _resolve_exact(prs, expected: str, duplicate_ok: bool = False):
+    target = _norm(expected)
+    if not target:
+        return [], "missing expected original text"
+    found = [r for r in _paragraph_records(prs) if _norm(r["para"].text) == target]
+    if not found:
+        return [], "expected original text not found exactly"
+    if len(found) > 1 and not duplicate_ok:
+        return [], f"ambiguous target: {len(found)} exact paragraphs"
+    return found, ""
+
+
 def _apply_replace(prs, edit: dict) -> dict:
-    original = edit.get("original", "").strip()
-    suggested = edit.get("suggested", "").strip()
+    expected = (edit.get("expected_original") or edit.get("original") or "").strip()
+    suggested = (edit.get("suggested") or "").strip()
+    if not edit.get("target_id"):
+        return {"status": "skipped", "detail": "missing stable target_id"}
     if not suggested:
         return {"status": "skipped", "detail": "empty suggested text"}
-    if not original:
+    budget = edit.get("budget")
+    if budget is not None and len(suggested) > int(budget):
         return {"status": "skipped",
-                "detail": "no original text to match; add the exact bullet text as Original"}
-    target = _norm(original)
-    best = None
-    best_ratio = 0.0
-    for shape, para in _iter_paragraphs(prs):
-        ptext = _norm(para.text)
-        if not ptext:
-            continue
-        ratio = _similarity(target, ptext)
-        if ratio > best_ratio:
-            best_ratio = ratio
-            best = (shape, para)
-    if best is None or best_ratio < MATCH_THRESHOLD:
-        return {"status": "skipped",
-                "detail": f"could not find matching bullet (best similarity {best_ratio:.2f})"}
-    _, para = best
-    old_len = len(para.text or "")
-    _replace_paragraph_text(para, suggested)
-    result = {"status": "applied",
-              "detail": f"replaced ({old_len} -> {len(suggested)} chars, match {best_ratio:.2f})"}
-    if len(suggested) > old_len * OVERFLOW_HEADROOM:
-        result["status"] = "flagged"
-        result["detail"] += "; longer than original — verify layout"
-    return result
+                "detail": f"suggested text exceeds layout budget ({len(suggested)} > {budget})"}
+    found, error = _resolve_exact(prs, expected, bool(edit.get("duplicate_ok")))
+    if error:
+        return {"status": "skipped", "detail": error}
+    for record in found:
+        _replace_paragraph_text(record["para"], suggested)
+    return {"status": "applied", "detail": f"replaced {len(found)} exact paragraph(s)",
+            "shape_keys": [r["shape_key"] for r in found]}
 
 
 def _apply_reorder(prs, edit: dict) -> dict:
-    original = edit.get("original", "").strip()
-    after_text = edit.get("suggested", "").strip()
-    if not original:
-        return {"status": "skipped", "detail": "no bullet text to move"}
-    target = _norm(original)
-    best = None
-    best_ratio = 0.0
-    for shape, para in _iter_paragraphs(prs):
-        ptext = _norm(para.text)
-        if not ptext:
-            continue
-        ratio = _similarity(target, ptext)
-        if ratio > best_ratio:
-            best_ratio = ratio
-            best = (shape, para)
-    if best is None or best_ratio < MATCH_THRESHOLD:
-        return {"status": "skipped",
-                "detail": f"could not find bullet to move (best {best_ratio:.2f})"}
-    shape, para = best
-    tf = shape.text_frame
-    if after_text == MOVE_FIRST or not after_text:
-        _move_paragraph_after(para, None, tf)
-        return {"status": "applied",
-                "detail": f"moved to top of its section (match {best_ratio:.2f})"}
-    anchor_target = _norm(after_text)
-    anchor = None
-    anchor_ratio = 0.0
-    for p2 in tf.paragraphs:
-        if p2 is para:
-            continue
-        ptext = _norm(p2.text)
-        if not ptext:
-            continue
-        r2 = _similarity(anchor_target, ptext)
-        if r2 > anchor_ratio:
-            anchor_ratio = r2
-            anchor = p2
-    if anchor is None or anchor_ratio < MATCH_THRESHOLD:
-        return {"status": "skipped",
-                "detail": "anchor bullet not found in the same section; bullet left in place"}
-    _move_paragraph_after(para, anchor, tf)
-    return {"status": "applied",
-            "detail": f"moved after anchor bullet (match {best_ratio:.2f}/{anchor_ratio:.2f})"}
+    if not edit.get("target_id"):
+        return {"status": "skipped", "detail": "missing stable target_id"}
+    expected = (edit.get("expected_original") or edit.get("original") or "").strip()
+    found, error = _resolve_exact(prs, expected, False)
+    if error:
+        return {"status": "skipped", "detail": error}
+    record = found[0]
+    if edit.get("position") == "first" or edit.get("suggested") == MOVE_FIRST:
+        _move_paragraph_after(record["para"], None, record["shape"].text_frame)
+        return {"status": "applied", "detail": "moved to first in its text frame",
+                "shape_keys": [record["shape_key"]]}
+    if not edit.get("after_target_id"):
+        return {"status": "skipped", "detail": "reorder needs after_target_id or position=first"}
+    anchor_text = (edit.get("after_expected_original") or "").strip()
+    anchors, error = _resolve_exact(prs, anchor_text, False)
+    if error:
+        return {"status": "skipped", "detail": f"anchor {error}"}
+    anchor = anchors[0]
+    if anchor["shape_key"] != record["shape_key"]:
+        return {"status": "skipped", "detail": "anchor is not in the same text frame"}
+    _move_paragraph_after(record["para"], anchor["para"], record["shape"].text_frame)
+    return {"status": "applied", "detail": "moved after explicit anchor",
+            "shape_keys": [record["shape_key"]]}
+
+
+def _shape_snapshot(prs) -> dict:
+    snap = {}
+    for slide_idx, slide in enumerate(prs.slides):
+        for shape_idx, shape in enumerate(slide.shapes):
+            if shape.has_text_frame:
+                snap[(slide_idx, shape_idx, shape.shape_id)] = [
+                    p.text for p in shape.text_frame.paragraphs]
+    return snap
 
 
 def apply_edits(pptx_path: Path | str, edits: list[dict],
                 output_path: Path | str, dry_run: bool = False) -> dict:
-    """Apply edits to a copy of the PPTX. Returns a report dict."""
-    pptx_path = Path(pptx_path)
-    output_path = Path(output_path)
+    """Apply ID-based edits fail-closed and verify the saved deck.
+
+    Only shapes named by successful edits may differ from the base. The
+    reopened file must also match the in-memory result exactly.
+    """
+    pptx_path, output_path = Path(pptx_path), Path(output_path)
     prs = Presentation(str(pptx_path))
-
-    def frame_counts():
-        counts: dict[int, int] = {}
-        for shape, para in _iter_paragraphs(prs):
-            counts.setdefault(id(shape), 0)
-            counts[id(shape)] += len(para.text or "")
-        return counts
-
-    before = frame_counts()
+    before = _shape_snapshot(prs)
     from . import layout_check
     layout_before = layout_check.snapshot_lines(prs)
     applied, skipped, flagged = [], [], []
-
+    intended: set = set()
     for edit in edits:
         op = edit.get("operation", "replace")
-        if op == "reorder":
-            result = _apply_reorder(prs, edit)
-        else:
-            result = _apply_replace(prs, edit)
-        result["section"] = edit.get("section", "")
-        result["operation"] = op
-        if result["status"] == "applied":
-            applied.append(result)
-        elif result["status"] == "flagged":
-            flagged.append(result)
-        else:
-            skipped.append(result)
-
-    after = frame_counts()
-    for shape_id, after_n in after.items():
-        before_n = before.get(shape_id, 0)
-        if before_n and after_n > before_n * OVERFLOW_HEADROOM:
-            flagged.append({
-                "section": "", "operation": "overflow-check", "status": "flagged",
-                "detail": f"a text frame grew {before_n} -> {after_n} chars; eyeball it",
-            })
-
-    # Render-aware check: char counts miss wrap changes (same length, more
-    # lines). Flag any shape the edits pushed past the next element.
+        result = _apply_reorder(prs, edit) if op == "reorder" else _apply_replace(prs, edit)
+        intended.update(result.pop("shape_keys", []))
+        result.update({"section": edit.get("section", ""), "operation": op,
+                       "target_id": edit.get("target_id", "")})
+        (applied if result["status"] == "applied" else
+         flagged if result["status"] == "flagged" else skipped).append(result)
     flagged.extend(layout_check.flags_from_snapshot(prs, layout_before))
-
+    after = _shape_snapshot(prs)
+    readback_errors = []
+    for key, texts in before.items():
+        if key not in intended and after.get(key) != texts:
+            readback_errors.append(f"unintended paragraph change in shape {key}")
     if not dry_run:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         prs.save(str(output_path))
-
-    return {
-        "output_path": str(output_path),
-        "applied": applied,
-        "skipped": skipped,
-        "flagged": flagged,
-        "dry_run": dry_run,
-    }
+        reopened = _shape_snapshot(Presentation(str(output_path)))
+        if reopened != after:
+            readback_errors.append("saved deck does not match the verified in-memory result")
+    for error in readback_errors:
+        flagged.append({"section": "", "operation": "read-back", "status": "flagged",
+                        "detail": error, "target_id": ""})
+    return {"output_path": str(output_path), "applied": applied, "skipped": skipped,
+            "flagged": flagged, "dry_run": dry_run,
+            "ok": not skipped and not flagged, "readback_errors": readback_errors}
 
 
 # ---------------------------------------------------------------------------
@@ -468,7 +459,11 @@ def _grounding_filter(edits: list[dict], profile: dict) -> tuple[list[dict], lis
         for edit in edits:
             flags = []
             if edit.get("operation", "replace") != "reorder":
-                flags = check_edit(edit, corpus, require_quote=False)
+                probe = dict(edit)
+                probe["original"] = edit.get("expected_original") or edit.get("original") or ""
+                if edit.get("operation") in ("substitute", "headline", "project", "tech_stack"):
+                    probe["original"] = ""
+                flags = check_edit(probe, corpus, require_quote=False)
             if flags:
                 skips.append({
                     "section": edit.get("section", ""),
@@ -489,7 +484,8 @@ def _grounding_filter(edits: list[dict], profile: dict) -> tuple[list[dict], lis
 
 def tailor_from_output_dir(output_dir: Path | str, profile: dict,
                            dry_run: bool = False,
-                           upload: bool | None = None) -> dict:
+                           upload: bool | None = None,
+                           allow_ungrounded: bool = False) -> dict:
     """Run the full tailor flow for one application output directory.
 
     Always writes resume_tailored.pptx locally. When upload is enabled (or
@@ -503,6 +499,12 @@ def tailor_from_output_dir(output_dir: Path | str, profile: dict,
     if not rec_path.exists():
         raise FileNotFoundError(f"No resume_recommendation.md in {output_dir}")
     _version, edits = parse_recommendation(rec_path.read_text())
+    grounding_path = output_dir / "grounding_check.md"
+    grounding = grounding_status(grounding_path.read_text()) if grounding_path.exists() else None
+    if not allow_ungrounded and (not grounding or grounding.get("status") != "completed"):
+        raise ValueError(
+            "grounding check did not complete; regenerate materials or pass "
+            "the explicit ungrounded override")
     edits_found = len(edits)
     edits, grounding_skips = _grounding_filter(edits, profile)
 
@@ -519,6 +521,7 @@ def tailor_from_output_dir(output_dir: Path | str, profile: dict,
     report = apply_edits(pptx_path, edits, out_path, dry_run=dry_run)
     if grounding_skips:
         report["skipped"] = grounding_skips + report["skipped"]
+        report["ok"] = False
     report["source_pptx"] = source_desc
     report["edits_found"] = edits_found
 
@@ -526,7 +529,11 @@ def tailor_from_output_dir(output_dir: Path | str, profile: dict,
         tmp_base.unlink()
 
     want_upload = cfg.get("upload_to_drive", False) if upload is None else upload
-    if want_upload and not dry_run:
+    if want_upload and not dry_run and not report.get("ok", False):
+        report["drive_upload_blocked"] = (
+            "matching, layout, grounding, or read-back checks failed; "
+            "local PPTX retained for inspection")
+    elif want_upload and not dry_run:
         if cfg.get("output_parent_folder_id"):
             try:
                 report["drive_upload"] = upload_tailored_pptx(profile, out_path, output_dir)
@@ -552,6 +559,9 @@ def format_report(report: dict) -> str:
         lines.append("")
     if report.get("drive_upload_error"):
         lines.append(f"Drive upload failed: {report['drive_upload_error']}")
+        lines.append("")
+    if report.get("drive_upload_blocked"):
+        lines.append(f"Drive upload blocked: {report['drive_upload_blocked']}")
         lines.append("")
     if report["applied"]:
         lines.append("Applied:")

@@ -27,6 +27,7 @@ from src.job_agent import mutations as _mutations
 from src.job_agent import queries as _queries
 from src.job_agent.queries import SOURCE_LABELS
 from src.job_agent.config import load_env, load_profile
+from src.job_agent.version import RUNNING_VERSION
 
 load_env()
 
@@ -315,6 +316,7 @@ def render_sidebar(df: pd.DataFrame):
             )
         else:
             st.caption("Last run: not recorded")
+        st.caption(f"Code: {RUNNING_VERSION}")
         st.markdown("---")
 
         # Navigation

@@ -1,4 +1,7 @@
 """Tests for tailor.py: rec parsing, budgets, PPTX edit application."""
+import json
+
+import pytest
 from pptx import Presentation
 from pptx.util import Inches
 
@@ -7,36 +10,31 @@ from job_agent.tailor import (
     budgets_from_markdown,
     apply_edits,
     format_report,
-    MOVE_FIRST,
 )
 
-REC_MD = """**Resume version:** ai_focused
-**Why:** AI-focused is the default for this search.
-
-**Work Experience | Acme Corp**
-
-- **Original:** Led migration of batch pipelines to streaming.
-- **Suggested:** Led migration of batch pipelines to real-time streaming.
-- **Why:** "Real-time" matches the JD language.
-
-**Work Experience | Acme Corp**
-
-- **Move:** Third bullet about cost savings.
-- **After:** First bullet about data pipelines.
-- **Why:** Cost impact should lead.
-"""
+REC_MD = "**Why:** x\n\n```json job-agent-resume-edits\n" + json.dumps({
+    "schema_version": 2, "evidence_map": {}, "edits": [
+        {"operation": "replace", "target_id": "work.acme.bullet1",
+         "expected_original": "Led migration of batch pipelines to streaming.",
+         "suggested": "Led migration of batch pipelines to real-time streaming."},
+        {"operation": "reorder", "target_id": "work.acme.bullet3",
+         "expected_original": "Third bullet about cost savings.",
+         "after_target_id": "work.acme.bullet1",
+         "after_expected_original": "First bullet about data pipelines."},
+    ]}) + "\n```\n"
 
 
 def test_parse_recommendation():
     version, edits = parse_recommendation(REC_MD)
-    assert version == "ai_focused"
+    assert version is None
     assert len(edits) == 2
-    assert edits[0]["operation"] == "replace"
-    assert edits[0]["original"] == "Led migration of batch pipelines to streaming."
-    assert edits[0]["suggested"] == "Led migration of batch pipelines to real-time streaming."
-    assert edits[1]["operation"] == "reorder"
-    assert edits[1]["original"] == "Third bullet about cost savings."
-    assert edits[1]["suggested"] == "First bullet about data pipelines."
+    assert edits[0]["target_id"] == "work.acme.bullet1"
+    assert edits[1]["after_target_id"] == "work.acme.bullet1"
+
+
+def test_legacy_recommendation_refused():
+    with pytest.raises(ValueError, match="legacy"):
+        parse_recommendation("**S**\n- **Original:** Alpha\n- **Suggested:** Beta")
 
 
 def test_budgets_from_markdown():
@@ -55,9 +53,9 @@ Data leader with ten years of experience.
 """
     budgets = budgets_from_markdown(md)
     by_loc = {b["locator"]: b for b in budgets}
-    assert by_loc["Introduction"]["budget"] == len("Data leader with ten years of experience.")
-    assert by_loc["Work Experience | Acme Corp bullet 1"]["budget"] == len("Led migration of batch pipelines.")
-    assert by_loc["Work Experience | Acme Corp bullet 2"]["budget"] == len("Built a team of five.")
+    assert by_loc["introduction.p1"]["budget"] == len("Data leader with ten years of experience.")
+    assert by_loc["work-experience.acme-corp.bullet1"]["budget"] == len("Led migration of batch pipelines.")
+    assert by_loc["work-experience.acme-corp.bullet2"]["budget"] == len("Built a team of five.")
 
 
 def _make_pptx(path, bullets):
@@ -87,8 +85,8 @@ def _bullets_of(pptx_path):
 def test_apply_replace(tmp_path):
     src = _make_pptx(tmp_path / "src.pptx", ["Alpha bullet", "Beta bullet"])
     out = tmp_path / "out.pptx"
-    edits = [{"operation": "replace", "section": "S",
-              "original": "Alpha bullet", "suggested": "Alpha revised", "reason": "x"}]
+    edits = [{"operation": "replace", "section": "S", "target_id": "x.bullet1",
+              "expected_original": "Alpha bullet", "suggested": "Alpha revised", "budget": 50}]
     report = apply_edits(src, edits, out)
     assert len(report["applied"]) == 1
     assert report["skipped"] == []
@@ -98,8 +96,8 @@ def test_apply_replace(tmp_path):
 def test_apply_replace_no_match(tmp_path):
     src = _make_pptx(tmp_path / "src.pptx", ["Alpha bullet"])
     out = tmp_path / "out.pptx"
-    edits = [{"operation": "replace", "section": "S",
-              "original": "Something entirely different", "suggested": "New", "reason": "x"}]
+    edits = [{"operation": "replace", "section": "S", "target_id": "x.bullet1",
+              "expected_original": "Something entirely different", "suggested": "New", "budget": 50}]
     report = apply_edits(src, edits, out)
     assert report["applied"] == []
     assert len(report["skipped"]) == 1
@@ -109,8 +107,8 @@ def test_apply_replace_no_match(tmp_path):
 def test_apply_reorder(tmp_path):
     src = _make_pptx(tmp_path / "src.pptx", ["First", "Second", "Third"])
     out = tmp_path / "out.pptx"
-    edits = [{"operation": "reorder", "section": "S",
-              "original": "Third", "suggested": "First", "reason": "x"}]
+    edits = [{"operation": "reorder", "section": "S", "target_id": "x.bullet3",
+              "expected_original": "Third", "after_target_id": "x.bullet1", "after_expected_original": "First"}]
     report = apply_edits(src, edits, out)
     assert len(report["applied"]) == 1
     assert _bullets_of(out) == ["First", "Third", "Second"]
@@ -119,8 +117,8 @@ def test_apply_reorder(tmp_path):
 def test_apply_reorder_to_top(tmp_path):
     src = _make_pptx(tmp_path / "src.pptx", ["First", "Second", "Third"])
     out = tmp_path / "out.pptx"
-    edits = [{"operation": "reorder", "section": "S",
-              "original": "Third", "suggested": MOVE_FIRST, "reason": "x"}]
+    edits = [{"operation": "reorder", "section": "S", "target_id": "x.bullet3",
+              "expected_original": "Third", "position": "first"}]
     report = apply_edits(src, edits, out)
     assert len(report["applied"]) == 1
     assert _bullets_of(out) == ["Third", "First", "Second"]
@@ -130,18 +128,19 @@ def test_overflow_flagged(tmp_path):
     src = _make_pptx(tmp_path / "src.pptx", ["Short"])
     out = tmp_path / "out.pptx"
     long_text = "A much longer replacement that far exceeds the original bullet length"
-    edits = [{"operation": "replace", "section": "S",
-              "original": "Short", "suggested": long_text, "reason": "x"}]
+    edits = [{"operation": "replace", "section": "S", "target_id": "x.bullet1",
+              "expected_original": "Short", "suggested": long_text, "budget": 5}]
     report = apply_edits(src, edits, out)
-    assert len(report["flagged"]) >= 1
-    assert "verify layout" in report["flagged"][0]["detail"]
+    assert len(report["skipped"]) == 1
+    assert "layout budget" in report["skipped"][0]["detail"]
+    assert report["ok"] is False
 
 
 def test_dry_run_writes_nothing(tmp_path):
     src = _make_pptx(tmp_path / "src.pptx", ["Alpha"])
     out = tmp_path / "out.pptx"
-    edits = [{"operation": "replace", "section": "S",
-              "original": "Alpha", "suggested": "Beta", "reason": "x"}]
+    edits = [{"operation": "replace", "section": "S", "target_id": "x.bullet1",
+              "expected_original": "Alpha", "suggested": "Beta", "budget": 50}]
     report = apply_edits(src, edits, out, dry_run=True)
     assert report["dry_run"] is True
     assert not out.exists()
@@ -256,8 +255,11 @@ def test_tailor_from_output_dir_drive_base(monkeypatch, tmp_path):
     out_dir = tmp_path / "app"
     out_dir.mkdir()
     (out_dir / "resume_recommendation.md").write_text(
-        "**Resume version:** ai_focused\n\n**S**\n\n"
-        "- **Original:** Alpha\n- **Suggested:** Beta\n- **Why:** x\n")
+        "```json job-agent-resume-edits\n" + json.dumps({"schema_version": 2, "edits": [
+            {"operation": "replace", "target_id": "x.bullet1", "section": "S",
+             "expected_original": "Alpha", "suggested": "Beta", "budget": 50}]}) + "\n```\n")
+    (out_dir / "grounding_check.md").write_text(
+        "```json job-agent-grounding\n" + json.dumps({"status": "completed"}) + "\n```\n")
     src = tmp_path / "base.pptx"
     _make_pptx(src, ["Alpha", "Gamma"])
 
@@ -279,3 +281,27 @@ def test_tailor_from_output_dir_drive_base(monkeypatch, tmp_path):
     assert len(report["applied"]) == 1
     assert (out_dir / "resume_tailored.pptx").exists()
     assert not report["drive_upload"]["filename"].endswith(".pptx")
+
+
+def test_native_substring_never_wins(tmp_path):
+    intro = "Workflows become AI-native through adoption."
+    src = _make_pptx(tmp_path / "src.pptx", ["Native", intro])
+    out = tmp_path / "out.pptx"
+    report = apply_edits(src, [{"operation": "replace", "target_id": "introduction.p2",
+        "section": "Introduction", "expected_original": intro,
+        "suggested": "Revised introduction.", "budget": 100}], out)
+    assert report["ok"] is True
+    assert _bullets_of(out) == ["Native", "Revised introduction."]
+
+
+def test_ambiguous_exact_target_fails_closed(tmp_path):
+    src = _make_pptx(tmp_path / "src.pptx", ["Same", "Same"])
+    report = apply_edits(src, [{"operation": "replace", "target_id": "x.bullet1",
+        "expected_original": "Same", "suggested": "New", "budget": 20}], tmp_path / "o.pptx")
+    assert report["ok"] is False and "ambiguous" in report["skipped"][0]["detail"]
+
+
+def test_zero_edits_readback_ok(tmp_path):
+    src = _make_pptx(tmp_path / "src.pptx", ["Alpha"])
+    report = apply_edits(src, [], tmp_path / "o.pptx")
+    assert report["ok"] is True and report["readback_errors"] == []

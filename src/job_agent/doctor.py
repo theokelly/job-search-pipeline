@@ -134,7 +134,7 @@ generated answers.md will be full of TODO markers. Nudge, don't fail."""
     if not filled:
         report.add("warning", "application-answers",
                    "application_answers block empty or missing in theo.yaml",
-                   "Add salary_expectation, notice_period, etc. — see README")
+                   "Add notice_period, languages, etc.; salary stays a per-application TODO — see README")
     else:
         report.add("info", "application-answers",
                    f"{len(filled)} application answer(s) configured")
@@ -168,6 +168,8 @@ _LEVEL_LABEL = {"error": "ERROR", "warning": "warn", "info": "ok"}
 def run_doctor() -> int:
     """Run all checks, print the report, return 0 if healthy else 1."""
     report = Report()
+    from .version import RUNNING_VERSION
+    report.add("info", "version", f"running code {RUNNING_VERSION}")
     profile = check_profile(report)
     check_env(report)
     check_generation_files(report)
